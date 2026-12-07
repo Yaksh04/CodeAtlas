@@ -1,0 +1,41 @@
+# Keep an index of this repository up to date: on every push to the default branch, update the
+# cached index from the previous commit (or build it if there is none), then check that it
+# equals a fresh build. Not yet run on GitHub.
+name: index-on-push
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: index-on-push
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    env:
+      CODEATLAS_HOME: ${{ github.workspace }}/../codeatlas-home
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # blame and the commit log need the history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CODEATLAS_HOME }}
+          key: codeatlas-index-${{ github.sha }}
+          restore-keys: codeatlas-index-
+      - name: Update the index, or build it
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          codeatlas index . --rev "$GITHUB_SHA" --from "$BEFORE" \
+            || codeatlas index . --rev "$GITHUB_SHA"
+      - name: Check it equals a fresh build
+        run: >
+          python scripts/check_index.py . --rev "$GITHUB_SHA"
+          --home "$CODEATLAS_HOME" --scratch "$RUNNER_TEMP/scratch"

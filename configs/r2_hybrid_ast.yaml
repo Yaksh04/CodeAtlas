@@ -1,0 +1,27 @@
+# Second repository: same settings as row3_hybrid_ast.yaml.
+name: r2_hybrid_ast
+repo: https://github.com/Yaksh04/steam-game-success-predictor
+rev: 3220f6b776c40694a9bde8a5d1db3c34f77392b5
+chunker: ast
+retriever:
+  type: hybrid
+  params:
+    rrf_k: 60
+    candidates: 50
+    pin_exact_names: true
+    bm25:
+      name_boost: 3
+      exact_qualified_bonus: 20.0
+      exact_symbol_bonus: 10.0
+      include_tests: true
+    dense:
+      model: BAAI/bge-small-en-v1.5
+      revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+      query_prefix: 'Represent this sentence for searching relevant passages: '
+      include_header: true
+      include_tests: true
+dataset: ../datasets/steam_v1.jsonl
+ks:
+- 1
+- 5
+- 10

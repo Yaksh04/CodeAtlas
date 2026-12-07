@@ -1,0 +1,47 @@
+# SWE-bench Lite file localisation (see docs/sprint6_protocol.md). Retriever settings as in the
+# Flask configs, except that test files are excluded: the patches change source files.
+name: swe_lite
+chunker: ast
+repos:   # six of the smaller projects; chosen by size before any run
+  - pallets/flask
+  - psf/requests
+  - mwaskom/seaborn
+  - pytest-dev/pytest
+  - pylint-dev/pylint
+  - pydata/xarray
+systems:
+  - name: bm25
+    retriever:
+      type: bm25
+      params:
+        name_boost: 3
+        exact_qualified_bonus: 20.0
+        exact_symbol_bonus: 10.0
+        include_tests: false
+  - name: dense
+    retriever:
+      type: dense
+      params:
+        model: BAAI/bge-small-en-v1.5
+        revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+        query_prefix: "Represent this sentence for searching relevant passages: "
+        include_header: true
+        include_tests: false
+  - name: hybrid
+    retriever:
+      type: hybrid
+      params:
+        rrf_k: 60
+        candidates: 200
+        pin_exact_names: true
+        bm25:
+          name_boost: 3
+          exact_qualified_bonus: 20.0
+          exact_symbol_bonus: 10.0
+          include_tests: false
+        dense:
+          model: BAAI/bge-small-en-v1.5
+          revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+          query_prefix: "Represent this sentence for searching relevant passages: "
+          include_header: true
+          include_tests: false

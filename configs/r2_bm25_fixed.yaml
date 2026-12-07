@@ -1,0 +1,17 @@
+# Second repository: same settings as bm25_fixed_v2.yaml.
+name: r2_bm25_fixed
+repo: https://github.com/Yaksh04/steam-game-success-predictor
+rev: 3220f6b776c40694a9bde8a5d1db3c34f77392b5
+chunker: fixed
+retriever:
+  type: bm25
+  params:
+    name_boost: 3
+    exact_qualified_bonus: 20.0
+    exact_symbol_bonus: 10.0
+    include_tests: true
+dataset: ../datasets/steam_v1.jsonl
+ks:
+- 1
+- 5
+- 10

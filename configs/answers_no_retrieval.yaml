@@ -1,0 +1,8 @@
+# Control: the same model and questions with no code shown (is retrieval needed at all?).
+name: answers_no_retrieval
+repo: https://github.com/pallets/flask
+rev: 22d924701a6ae2e4cd01e9a15bbaf3946094af65   # tag 3.1.3
+chunker: ast
+mode: no_retrieval
+llm: gemini:gemini-3.5-flash-lite
+dataset: ../datasets/flask_answers.jsonl
