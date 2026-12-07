@@ -18,12 +18,14 @@ import inspect
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
 import tree_sitter_python
 from tree_sitter import Language, Node, Parser
 
 from codeatlas.core.ids import module_path
 from codeatlas.core.models import ChunkKind
+from codeatlas.ingest.python_references import ScopeRef, collect_references
 from codeatlas.ingest.symbols import ExtractedFile, ModuleBlock, Symbol
 
 _PARSER = Parser(Language(tree_sitter_python.language()))
@@ -99,6 +101,7 @@ class _Walker:
     module: str
     counts: Counter[str] = field(default_factory=Counter)
     symbols: list[Symbol] = field(default_factory=list)
+    scopes: dict[int, ScopeRef] = field(default_factory=dict)  # by definition start byte
 
     def signature(self, node: Node, body: Node) -> str:
         text = self.src[node.start_byte : body.start_byte].decode("utf-8", "replace")
@@ -133,6 +136,8 @@ class _Walker:
             return
         name = name_node.text.decode("utf-8", "replace")
         qualified = f"{scope}.{name}"
+        ordinal = self.next_ordinal(qualified)
+        self.scopes[node.start_byte] = ScopeRef(qualified, ordinal, "function")
         self.symbols.append(
             Symbol(
                 name=name,
@@ -146,7 +151,7 @@ class _Walker:
                 header_end_line=_last_line(outer),
                 def_line=_first_line(node),
                 body_stmt_spans=tuple((_first_line(s), _last_line(s)) for s in body.named_children),
-                ordinal=self.next_ordinal(qualified),
+                ordinal=ordinal,
             )
         )
 
@@ -167,6 +172,8 @@ class _Walker:
             None,
         )
         header_end = max(start, _first_line(first_nested) - 1) if first_nested else end
+        ordinal = self.next_ordinal(qualified)
+        self.scopes[node.start_byte] = ScopeRef(qualified, ordinal, "class")
         self.symbols.append(
             Symbol(
                 name=name,
@@ -179,7 +186,7 @@ class _Walker:
                 end_line=end,
                 header_end_line=header_end,
                 def_line=_first_line(node),
-                ordinal=self.next_ordinal(qualified),
+                ordinal=ordinal,
             )
         )
         self.walk_scope(body, qualified, in_class=True)
@@ -209,7 +216,8 @@ def _module_blocks(root: Node) -> list[ModuleBlock]:
 
 
 def extract_python(text: str, file_path: str) -> ExtractedFile:
-    """Parse ``text`` (already newline-normalized) and return its symbols and module blocks."""
+    """Parse ``text`` (already newline-normalized) and return its symbols, module blocks and
+    references."""
     src = text.encode("utf-8")
     # Keep `tree` alive for the whole function: nodes do not own it, and touching a node after
     # the tree is garbage-collected is a hard crash (access violation), not an exception.
@@ -218,9 +226,15 @@ def extract_python(text: str, file_path: str) -> ExtractedFile:
     module = module_path(file_path)
     walker = _Walker(src=src, module=module)
     walker.walk_scope(root, module, in_class=False)
+    is_package = PurePosixPath(file_path).name == "__init__.py"
+    references = collect_references(root, module, is_package, walker.scopes)
     return ExtractedFile(
         module=module,
         symbols=walker.symbols,
         module_blocks=_module_blocks(root),
         has_syntax_errors=root.has_error,
+        imports=references.imports,
+        calls=references.calls,
+        class_bases=references.class_bases,
+        local_names=references.local_names,
     )

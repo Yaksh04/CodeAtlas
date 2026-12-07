@@ -1,8 +1,7 @@
 """Shared data contracts.
 
-Every other package (ingest, index, retrieve, eval, later agent/verify) depends on these
-types and on nothing Tree-sitter-specific. Sprint 1 only defines what Sprint 1 needs; the
-graph, answer and tool-result types arrive with the sprints that produce them.
+Every other package (ingest, index, retrieve, verify, answer, eval) depends on these types and
+on nothing Tree-sitter-specific. Types arrive with the sprint that produces them.
 
 Conventions:
 * Line numbers are 1-indexed and inclusive on both ends.
@@ -13,6 +12,7 @@ Conventions:
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -52,6 +52,17 @@ class Repository(_Frozen):
     indexed_commit: str  # full 40-char SHA
 
 
+class Commit(_Frozen):
+    """One commit's metadata. Author e-mail addresses are deliberately not kept."""
+
+    sha: str
+    author: str
+    date: str  # commit date, ISO 8601 with its time zone
+    subject: str
+    message: str
+    files: tuple[str, ...] = ()  # paths touched; empty for merge commits
+
+
 class SourceFile(_Frozen):
     repository_id: str
     path: str  # repo-relative, forward slashes
@@ -81,7 +92,8 @@ class Chunk(_Frozen):
     part_index: int = 0
     part_count: int = 1
     indexed_commit: str
-    last_modified_commit: str | None = None  # filled by Sprint 6
+    last_modified_commit: str | None = None  # newest commit among the lines (git blame)
+    last_modified_author: str | None = None
     is_test: bool = False
 
     @model_validator(mode="after")
@@ -115,7 +127,7 @@ class Query(_Frozen):
 class Provenance(_Frozen):
     """One step in how a result reached the candidate set (basis for retrieval observability)."""
 
-    stage: str  # "bm25" | "dense" | "rrf" | "graph" | "rerank" | "agent"
+    stage: str  # "bm25" | "dense" | "rrf" | "graph" | "callers" | "rerank"
     score: float
     via_edge: str | None = None  # e.g. "calls" for graph-expanded results
     from_chunk_id: str | None = None
@@ -127,3 +139,126 @@ class RetrievalResult(_Frozen):
     rank: int = Field(ge=1)
     stage: str  # stage that produced the final score
     provenance: list[Provenance] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- code graph
+
+
+class NodeKind(StrEnum):
+    MODULE = "module"
+    CLASS = "class"
+    FUNCTION = "function"  # includes methods
+    TEST = "test"  # a test function in a test file
+
+
+class EdgeType(StrEnum):
+    DEFINES = "defines"
+    IMPORTS = "imports"
+    CALLS = "calls"
+    INHERITS = "inherits"
+    TESTS = "tests"  # a test function calls this (non-test) code
+
+
+class Confidence(StrEnum):
+    """How sure static analysis is. Python is dynamic, so edges are hints, not ground truth."""
+
+    RESOLVED = "resolved"  # one target, found by following names (scope, imports, self, MRO)
+    AMBIGUOUS = "ambiguous"  # a plausible target: receiver type unknown, or a subclass override
+    UNRESOLVED = "unresolved"  # no target in this repository; only the written name is kept
+
+
+class GraphNode(_Frozen):
+    # Stable identity: "repo:path" for modules, the chunk-id form without a part otherwise.
+    id: str
+    kind: NodeKind
+    qualified_name: str
+    file_path: str
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    is_test: bool = False
+
+
+class GraphEdge(_Frozen):
+    src: str
+    dst: str | None = None  # None exactly when unresolved
+    dst_name: str  # the name as written (or the imported dotted path)
+    type: EdgeType
+    confidence: Confidence
+    evidence_file: str
+    evidence_line: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _check_target(self) -> GraphEdge:
+        if (self.dst is None) != (self.confidence is Confidence.UNRESOLVED):
+            raise ValueError("an edge has no dst exactly when it is unresolved")
+        return self
+
+
+# ---------------------------------------------------------------- answers
+
+
+class CitationStatus(StrEnum):
+    VERIFIED = "verified"  # lines exist, were shown to the model, and contain a named symbol
+    LOCATION_ONLY = "location_only"  # lines exist and were shown; the claim names no symbol
+    SYMBOL_MISSING = "symbol_missing"  # none of the symbols the claim names is there
+    OUTSIDE_EVIDENCE = "outside_evidence"  # real lines the model was never shown
+    BAD_RANGE = "bad_range"
+    BAD_FILE = "bad_file"
+
+
+PASSING_STATUSES = frozenset({CitationStatus.VERIFIED, CitationStatus.LOCATION_ONLY})
+
+
+class VerifiedCitation(_Frozen):
+    # Plain fields, not a Citation: a rejected citation may not be a valid span at all.
+    file_path: str
+    start_line: int
+    end_line: int
+    status: CitationStatus
+    found_symbols: list[str] = Field(default_factory=list)
+
+    @property
+    def passed(self) -> bool:
+        return self.status in PASSING_STATUSES
+
+
+class Claim(_Frozen):
+    """One sentence of an answer, with the citations attached to it."""
+
+    text: str
+    symbols: list[str] = Field(default_factory=list)  # code names the sentence mentions
+    citations: list[VerifiedCitation] = Field(default_factory=list)
+    needs_support: bool  # it cites something or names code
+    supported: bool  # at least one citation passed
+
+
+class ToolResult(_Frozen):
+    """What one agent tool call returned."""
+
+    tool: str
+    args: dict[str, Any]
+    ok: bool
+    output: str  # exactly what the model is shown
+    spans: list[Citation] = Field(default_factory=list)  # lines revealed, and so citable
+    error: str | None = None
+    truncated: bool = False
+    latency_ms: float = 0.0
+
+
+class Answer(_Frozen):
+    question: str
+    text: str  # what the user sees: failed citations removed, unsupported claims marked
+    raw_text: str  # exactly what the model wrote
+    abstained: bool
+    abstain_reason: str | None = None  # "model" | "unverifiable" | "no_evidence" | "no_answer"
+    claims: list[Claim] = Field(default_factory=list)
+    evidence: list[Citation] = Field(default_factory=list)  # lines shown to the model
+    retrieval: list[RetrievalResult] = Field(default_factory=list)
+    model: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    latency_ms: float = 0.0
+    cached: bool = False  # True only if every model call came from the cache
+    llm_calls: int = 0
+    tool_calls: list[ToolResult] = Field(default_factory=list)  # the exploration trace
+    route: str | None = None  # set by the router

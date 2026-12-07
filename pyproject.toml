@@ -7,7 +7,7 @@ name = "codeatlas"
 version = "0.1.0"
 description = "Structure-aware, agentic codebase intelligence: AST retrieval, code graph, verified citations."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     # 0.26.0 returns corrupted Node objects (garbage positions, then an access violation) when
     # nodes from `named_children` are read more than once; 0.25.2 does not. Re-test before bumping.
@@ -15,10 +15,25 @@ dependencies = [
     "tree-sitter-python==0.25.0",
     "pydantic>=2.13,<3",
     "pyyaml>=6.0",
+    "numpy>=2",
+    "faiss-cpu>=1.16,<2",
+    "networkx>=3.4,<4",  # community detection for tours
 ]
 
 [project.optional-dependencies]
+# Real embedding models (pulls in PyTorch). Tests and BM25 work without it.
+dense = [
+    "sentence-transformers>=6.3,<7",
+]
+# The web server for the user interface.
+api = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+]
 dev = [
+    "httpx>=0.27,<1",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
     "pytest>=9",
     "pytest-cov>=7",
     "ruff>=0.16",
@@ -37,6 +52,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "flask: needs the pinned Flask checkout (set CODEATLAS_FLASK_REPO); skipped otherwise",
+    "model: downloads and runs a real embedding model (set CODEATLAS_RUN_MODEL_TESTS=1)",
 ]
 
 [tool.ruff]
@@ -49,7 +65,18 @@ extend-exclude = ["tests/fixtures"]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["src"]
+
+[[tool.mypy.overrides]]
+# Untyped, or typed but optional: treat the same whether or not they are installed.
+module = ["faiss", "sentence_transformers", "sentence_transformers.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[[tool.mypy.overrides]]
+module = ["networkx", "networkx.*"]  # ships without type information
+ignore_missing_imports = true
+follow_imports = "skip"

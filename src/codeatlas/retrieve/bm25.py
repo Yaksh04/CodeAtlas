@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterable
+from typing import Any
 
 from codeatlas.core.models import Chunk, Provenance, Query, RetrievalResult
 from codeatlas.index.lexical import BM25Index
@@ -51,6 +52,8 @@ class BM25Retriever:
         kept = [c for c in chunks if include_tests or not c.is_test]
         self._index = BM25Index(k1=k1, b=b)
         self._index.build({c.id: document_tokens(c, name_boost) for c in kept})
+        self.embeddings_computed = 0
+        self.stats: dict[str, Any] = {"documents": len(kept)}
 
         # Exact-name lookup tables cover part 0 of named symbols only.
         self._by_symbol: dict[str, list[str]] = defaultdict(list)

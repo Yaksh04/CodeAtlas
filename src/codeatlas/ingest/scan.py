@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
 from codeatlas.core.models import Repository, SourceFile
-from codeatlas.ingest.git import GitReader, list_tree
+from codeatlas.ingest.git import GitReader, TreeEntry, list_tree
 from codeatlas.ingest.text import normalize_newlines, split_lines
 
 LANGUAGE_BY_EXTENSION = {".py": "python"}
@@ -25,29 +25,42 @@ def language_for(path: str) -> str | None:
     return LANGUAGE_BY_EXTENSION.get(PurePosixPath(path).suffix)
 
 
+def source_entries(repo: Repository) -> list[TreeEntry]:
+    """Files at the commit worth reading, judged by path and size alone."""
+    return [
+        entry
+        for entry in list_tree(Path(repo.local_path), repo.indexed_commit)
+        if language_for(entry.path) is not None
+        and entry.size <= MAX_FILE_BYTES
+        and not SKIP_DIRS.intersection(PurePosixPath(entry.path).parts[:-1])
+    ]
+
+
+def read_source(
+    repo: Repository, reader: GitReader, entry: TreeEntry
+) -> tuple[SourceFile, str] | None:
+    """The file and its text, or None if it turns out to be binary."""
+    data = reader.read(entry.blob_sha)
+    language = language_for(entry.path)
+    if language is None or data is None or b"\0" in data:
+        return None
+    text = normalize_newlines(data.decode("utf-8", errors="replace"))
+    source = SourceFile(
+        repository_id=repo.id,
+        path=entry.path,
+        language=language,
+        blob_sha=entry.blob_sha,
+        commit=repo.indexed_commit,
+        n_lines=len(split_lines(text)),
+        is_test=is_test_path(entry.path),
+    )
+    return source, text
+
+
 def iter_source_files(repo: Repository) -> Iterator[tuple[SourceFile, str]]:
     """Yield ``(SourceFile, text)`` for every supported, non-vendored, non-binary file."""
-    root = Path(repo.local_path)
-    with GitReader(root) as reader:
-        for entry in list_tree(root, repo.indexed_commit):
-            language = language_for(entry.path)
-            if language is None or entry.size > MAX_FILE_BYTES:
-                continue
-            if SKIP_DIRS.intersection(PurePosixPath(entry.path).parts[:-1]):
-                continue
-            data = reader.read(entry.blob_sha)
-            if data is None or b"\0" in data:
-                continue
-            text = normalize_newlines(data.decode("utf-8", errors="replace"))
-            yield (
-                SourceFile(
-                    repository_id=repo.id,
-                    path=entry.path,
-                    language=language,
-                    blob_sha=entry.blob_sha,
-                    commit=repo.indexed_commit,
-                    n_lines=len(split_lines(text)),
-                    is_test=is_test_path(entry.path),
-                ),
-                text,
-            )
+    with GitReader(Path(repo.local_path)) as reader:
+        for entry in source_entries(repo):
+            found = read_source(repo, reader, entry)
+            if found is not None:
+                yield found

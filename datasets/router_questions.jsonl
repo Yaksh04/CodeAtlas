@@ -1,0 +1,51 @@
+{"_meta": {"purpose": "routing accuracy; written before any router rules existed (Sprint 5)", "routes": ["definition", "references", "explain", "flow", "history"], "written_by": "Claude (AI); needs human review"}}
+{"id": "r001", "route": "definition", "question": "Where is UserService defined?"}
+{"id": "r002", "route": "definition", "question": "parse_config"}
+{"id": "r003", "route": "definition", "question": "Show me the definition of the RetryPolicy class"}
+{"id": "r004", "route": "definition", "question": "Which file implements load_plugins?"}
+{"id": "r005", "route": "definition", "question": "Find the function that is named build_index"}
+{"id": "r006", "route": "definition", "question": "In which module does the Cache class live?"}
+{"id": "r007", "route": "definition", "question": "Session.refresh_token"}
+{"id": "r008", "route": "definition", "question": "Locate the implementation of the health check endpoint"}
+{"id": "r009", "route": "definition", "question": "Where can I find AuthMiddleware?"}
+{"id": "r010", "route": "definition", "question": "Where is the command line entry point implemented?"}
+{"id": "r011", "route": "references", "question": "Where is validate_token called?"}
+{"id": "r012", "route": "references", "question": "Who calls send_email?"}
+{"id": "r013", "route": "references", "question": "What uses the DatabasePool class?"}
+{"id": "r014", "route": "references", "question": "List all callers of flush_cache"}
+{"id": "r015", "route": "references", "question": "Which functions invoke serialize?"}
+{"id": "r016", "route": "references", "question": "Find every reference to MAX_RETRIES"}
+{"id": "r017", "route": "references", "question": "Is the legacy_login function still used anywhere?"}
+{"id": "r018", "route": "references", "question": "What classes inherit from BaseHandler?"}
+{"id": "r019", "route": "references", "question": "Which tests exercise the rate limiter?"}
+{"id": "r020", "route": "references", "question": "Show me the places that import settings"}
+{"id": "r021", "route": "explain", "question": "What does validate_token do?"}
+{"id": "r022", "route": "explain", "question": "Explain the RetryPolicy class"}
+{"id": "r023", "route": "explain", "question": "How are passwords hashed?"}
+{"id": "r024", "route": "explain", "question": "Which setting controls the request timeout?"}
+{"id": "r025", "route": "explain", "question": "How can I add a custom serializer?"}
+{"id": "r026", "route": "explain", "question": "What arguments does connect accept?"}
+{"id": "r027", "route": "explain", "question": "How is the log level chosen?"}
+{"id": "r028", "route": "explain", "question": "Why do I get a ConfigurationError when the secret is empty?"}
+{"id": "r029", "route": "explain", "question": "What is the purpose of the middleware package?"}
+{"id": "r030", "route": "explain", "question": "How does the cache decide when an entry has expired?"}
+{"id": "r031", "route": "flow", "question": "How does a login request eventually generate a JWT?"}
+{"id": "r032", "route": "flow", "question": "How does an HTTP request reach the database?"}
+{"id": "r033", "route": "flow", "question": "Walk me through what happens when a file is uploaded"}
+{"id": "r034", "route": "flow", "question": "Trace the path from the CLI command to the job being queued"}
+{"id": "r035", "route": "flow", "question": "What could be affected if I change the User model?"}
+{"id": "r036", "route": "flow", "question": "What would break if I renamed the save method?"}
+{"id": "r037", "route": "flow", "question": "How do registered plugins end up being executed at startup?"}
+{"id": "r038", "route": "flow", "question": "What happens between receiving a webhook and sending the notification?"}
+{"id": "r039", "route": "flow", "question": "How is an error in a worker propagated back to the user?"}
+{"id": "r040", "route": "flow", "question": "Describe the whole startup sequence from main to serving requests"}
+{"id": "r041", "route": "history", "question": "Why was this rate limiting logic added?"}
+{"id": "r042", "route": "history", "question": "Who last modified the authentication module?"}
+{"id": "r043", "route": "history", "question": "When was the retry decorator introduced?"}
+{"id": "r044", "route": "history", "question": "What changed recently in the payment code?"}
+{"id": "r045", "route": "history", "question": "Why did the rate limiter change?"}
+{"id": "r046", "route": "history", "question": "Show the recent commits that touched config.py"}
+{"id": "r047", "route": "history", "question": "Which commit added the timeout parameter?"}
+{"id": "r048", "route": "history", "question": "Who wrote the export feature?"}
+{"id": "r049", "route": "history", "question": "How has the session handling evolved?"}
+{"id": "r050", "route": "history", "question": "Was this validation removed at some point?"}

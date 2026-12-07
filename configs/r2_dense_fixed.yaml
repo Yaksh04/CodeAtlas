@@ -1,0 +1,18 @@
+# Second repository: same settings as row1_dense_fixed.yaml.
+name: r2_dense_fixed
+repo: https://github.com/Yaksh04/steam-game-success-predictor
+rev: 3220f6b776c40694a9bde8a5d1db3c34f77392b5
+chunker: fixed
+retriever:
+  type: dense
+  params:
+    model: BAAI/bge-small-en-v1.5
+    revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+    query_prefix: 'Represent this sentence for searching relevant passages: '
+    include_header: true
+    include_tests: true
+dataset: ../datasets/steam_v1.jsonl
+ks:
+- 1
+- 5
+- 10

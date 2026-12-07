@@ -20,6 +20,11 @@ def clones_dir(home: Path | None = None) -> Path:
     return (home or data_home()) / "repos"
 
 
+def cache_dir(home: Path | None = None) -> Path:
+    """Caches that are shared between indexes (embeddings, LLM responses)."""
+    return (home or data_home()) / "cache"
+
+
 def index_dir(repo_id: str, commit: str, chunker: str, home: Path | None = None) -> Path:
     """One index per (repository, commit, chunking strategy)."""
     return (home or data_home()) / "indexes" / repo_id / commit[:12] / chunker

@@ -1,0 +1,39 @@
+# When a pull request touches retrieval or the agent, score search on the Flask questions and
+# show the table in the job summary. Search only: it needs no API key. Not yet run on GitHub.
+name: eval-on-pr
+
+on:
+  pull_request:
+    paths:
+      - "src/codeatlas/retrieve/**"
+      - "src/codeatlas/agent/**"
+      - "src/codeatlas/ingest/**"
+      - "src/codeatlas/index/**"
+      - "configs/**"
+      - ".github/workflows/eval-on-pr.yml"
+
+jobs:
+  retrieval:
+    runs-on: ubuntu-latest
+    env:
+      CODEATLAS_HOME: ${{ github.workspace }}/../codeatlas-home
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v4 # the embedding model and the vectors of unchanged code
+        with:
+          path: |
+            ~/.cache/huggingface
+            ${{ env.CODEATLAS_HOME }}/cache
+          key: eval-embeddings-${{ github.sha }}
+          restore-keys: eval-embeddings-
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[dense]"
+      - name: Search quality on 51 Flask questions
+        run: >
+          codeatlas eval --config configs/bm25_ast_v2.yaml configs/row3_hybrid_ast.yaml
+          configs/callers_hybrid.yaml --results-dir "$RUNNER_TEMP/results"
+      - name: Show the table
+        run: cat "$RUNNER_TEMP"/results/comparison-*.md >> "$GITHUB_STEP_SUMMARY"

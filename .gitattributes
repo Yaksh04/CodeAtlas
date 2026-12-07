@@ -1,0 +1,3 @@
+# Exact bytes matter: dataset hashes and parser fixtures must match on every platform.
+*.jsonl text eol=lf
+tests/fixtures/** text eol=lf

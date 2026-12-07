@@ -1,1 +1,1 @@
-"""Citation parsing and verification (Sprint 3)."""
+"""Citation parsing and mechanical verification."""

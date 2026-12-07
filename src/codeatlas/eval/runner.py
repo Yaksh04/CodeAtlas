@@ -15,6 +15,7 @@ import json
 import platform
 import statistics
 import time
+from dataclasses import replace
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
@@ -36,12 +37,13 @@ from codeatlas.eval.metrics import (
 from codeatlas.index.pipeline import build_index, index_exists, index_path, open_store
 from codeatlas.ingest.chunker import get_chunker
 from codeatlas.ingest.repo import resolve_repository
-from codeatlas.retrieve.factory import build_retriever
+from codeatlas.llm.base import LLM, LLMResponse
+from codeatlas.retrieve.factory import EmbedderFactory, RetrieverContext, build_retriever
 
 
 class RetrieverConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["bm25"]
+    type: Literal["bm25", "dense", "hybrid", "graph", "rerank", "callers"]
     params: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -62,9 +64,20 @@ class EvalConfig(BaseModel):
         return cfg, path.resolve().parent
 
 
-def _versions() -> dict[str, str]:
+def versions() -> dict[str, str]:
     out = {"python": platform.python_version()}
-    for pkg in ("codeatlas", "tree-sitter", "tree-sitter-python", "pydantic"):
+    packages = (
+        "codeatlas",
+        "tree-sitter",
+        "tree-sitter-python",
+        "pydantic",
+        "numpy",
+        "faiss-cpu",
+        "sentence-transformers",
+        "transformers",
+        "torch",
+    )
+    for pkg in packages:
         try:
             out[pkg] = metadata.version(pkg)
         except metadata.PackageNotFoundError:
@@ -90,8 +103,39 @@ def aggregate(rows: list[dict[str, Any]], ks: list[int]) -> dict[str, float]:
     return out
 
 
+def new_run_dir(parent: Path) -> Path:
+    """``<parent>/<timestamp>``, with a suffix if two runs start within the same second."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out_dir, n = parent / stamp, 1
+    while out_dir.exists():
+        n += 1
+        out_dir = parent / f"{stamp}-{n}"
+    out_dir.mkdir(parents=True)
+    return out_dir
+
+
+class _CountingLLM:
+    """Records the model calls a retriever makes while answering the eval questions."""
+
+    def __init__(self, inner: LLM, log: list[LLMResponse]) -> None:
+        self._inner = inner
+        self._log = log
+        self.model_key = inner.model_key
+
+    def generate(self, prompt: str) -> LLMResponse:
+        response = self._inner.generate(prompt)
+        self._log.append(response)
+        return response
+
+
 def run_eval(
-    cfg: EvalConfig, base_dir: Path, *, home: Path | None = None, results_root: Path | None = None
+    cfg: EvalConfig,
+    base_dir: Path,
+    *,
+    home: Path | None = None,
+    results_root: Path | None = None,
+    embedder_factory: EmbedderFactory | None = None,
+    context: RetrieverContext | None = None,
 ) -> Path:
     """Execute the config. Returns the results directory."""
     dataset = load_dataset(base_dir / cfg.dataset)
@@ -107,7 +151,20 @@ def run_eval(
 
     with open_store(repo, chunker, home) as store:
         chunks: dict[str, Chunk] = {c.id: c for c in store.iter_chunks()}
-    retriever = build_retriever(cfg.retriever.type, cfg.retriever.params, chunks.values())
+        edges = list(store.iter_edges())
+    context = replace(context or RetrieverContext(), home=home, edges=edges)
+    if embedder_factory is not None:
+        context = replace(context, embedder_factory=embedder_factory)
+    llm_calls: list[LLMResponse] = []
+    real = context
+
+    def counting(spec: str) -> LLM:
+        return _CountingLLM(real.llm(spec), llm_calls)
+
+    context = replace(context, llm_factory=counting)
+    started = time.perf_counter()
+    retriever = build_retriever(cfg.retriever.type, cfg.retriever.params, chunks.values(), context)
+    build_seconds = time.perf_counter() - started
 
     max_k = max(cfg.ks)
     rows: list[dict[str, Any]] = []
@@ -150,6 +207,10 @@ def run_eval(
         cat: aggregate([r for r in rows if r["category"] == cat], cfg.ks)
         for cat in sorted({r["category"] for r in rows})
     }
+    index_stats = dict(manifest["stats"])
+    index_seconds = index_stats.pop("seconds")
+    index_phases = index_stats.pop("phases", None)
+
     metrics = {
         "overall": aggregate(rows, cfg.ks),
         "by_category": by_category,
@@ -157,18 +218,28 @@ def run_eval(
             "median": round(statistics.median(latencies_ms), 3) if latencies_ms else 0.0,
             "max": round(max(latencies_ms), 3) if latencies_ms else 0.0,
         },
+        # Timing and cache-dependent counts live here, so that config.json is reproducible.
+        "work": {
+            "index_build_seconds": index_seconds,
+            "index_phase_seconds": index_phases,
+            "retriever_build_seconds": round(build_seconds, 3),
+            "embeddings_computed": retriever.embeddings_computed,
+            "llm_calls": len(llm_calls),
+            "llm_cached_calls": sum(r.cached for r in llm_calls),
+            "llm_input_tokens": sum(r.input_tokens or 0 for r in llm_calls),
+            "llm_output_tokens": sum(r.output_tokens or 0 for r in llm_calls),
+        },
     }
 
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir = (results_root or Path("results")) / cfg.name / stamp
-    out_dir.mkdir(parents=True)
+    out_dir = new_run_dir((results_root or Path("results")) / cfg.name)
     snapshot = {
+        "retriever_stats": retriever.stats,
         "config": cfg.model_dump(),
         "commit": repo.indexed_commit,
         "dataset_sha256": dataset.sha256,
         "chunker_params": manifest["chunker_params"],
-        "index_stats": manifest["stats"],
-        "versions": _versions(),
+        "index_stats": index_stats,
+        "versions": versions(),
     }
     (out_dir / "config.json").write_text(json.dumps(snapshot, indent=2, sort_keys=True))
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True))

@@ -66,7 +66,7 @@ class DatasetMeta(_Frozen):
 class Dataset(_Frozen):
     meta: DatasetMeta
     questions: list[EvalQuestion]
-    sha256: str  # of the file bytes; recorded with every result
+    sha256: str  # of the file bytes with LF line endings; recorded with every result
 
 
 def load_dataset(path: Path) -> Dataset:
@@ -81,7 +81,7 @@ def load_dataset(path: Path) -> Dataset:
     return Dataset(
         meta=DatasetMeta.model_validate(records[0]["_meta"]),
         questions=questions,
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest(),
     )
 
 

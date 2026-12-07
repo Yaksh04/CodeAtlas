@@ -21,3 +21,5 @@ results/*
 # web
 node_modules/
 .next/
+
+.early.coverage

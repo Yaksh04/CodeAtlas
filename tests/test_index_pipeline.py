@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import codeatlas.cli
 from codeatlas.core.models import Repository
 from codeatlas.index.pipeline import build_index, index_exists, open_store
 from codeatlas.ingest.chunker import AstChunker, FixedWindowChunker
@@ -133,3 +134,11 @@ def test_reindex_is_idempotent_and_chunkers_use_separate_indexes(
     build_index(sample_repo, FixedWindowChunker(), home)
     with open_store(sample_repo, AstChunker(), home) as ast_store:
         assert ast_store.count_chunks() == a.chunks  # untouched by the fixed-window build
+
+
+def test_a_revision_git_does_not_know_is_reported_not_traced(
+    sample_repo_path: Path, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = ["index", str(sample_repo_path), "--rev", "no-such-branch", "--home", str(home)]
+    assert codeatlas.cli.main(command) == 2
+    assert "error: git rev-parse" in capsys.readouterr().err
