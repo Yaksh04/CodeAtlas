@@ -56,6 +56,21 @@ def test_sentences_keep_their_citations() -> None:
             assert text[start] == "[" and text[end - 1] == "]"
 
 
+def test_validate_password_answer_with_unicode_citation() -> None:
+    # Exact final content from the reported Groq answer (1059 input / 182 output tokens).
+    text = (
+        "`validate_password` simply checks whether the supplied plaintext password is exactly "
+        "equal to the stored plaintext password and returns the Boolean result of that "
+        "comparison【utils/validators.py:4-6】."
+    )
+    (claim,) = parse_answer(text)
+    assert claim.citations == [C("utils/validators.py", 4, 6)]
+    assert claim.symbols == ["validate_password"]
+    ((start, end),) = claim.brackets
+    assert text[start:end] == "【utils/validators.py:4-6】"
+    assert claim.text.endswith("comparison.")
+
+
 def test_lists_citation_only_lines_and_code_blocks() -> None:
     text = (
         "How it works:\n- First `a` runs.\n[x.py:1]\n2. Second.[x.py:2]\n"

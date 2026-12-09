@@ -43,8 +43,21 @@ class CachedLLM:
         if row:
             return LLMResponse.model_validate_json(row[0]).model_copy(update={"cached": True})
         response = self._inner.generate(prompt)  # errors propagate and nothing is cached
+        self.store_response(prompt, response)
+        return response
+
+    def store_response(self, prompt: str, response: LLMResponse) -> None:
+        """Store a response, including an answer repair validated by the calling pipeline."""
+        key = (self.model_key, content_hash(prompt))
         self._db.execute(
             "INSERT OR REPLACE INTO responses VALUES (?, ?, ?)", (*key, response.model_dump_json())
         )
         self._db.commit()
-        return response
+
+    def invalidate(self, prompt: str) -> None:
+        """Remove an unusable response without changing other providers/models/prompts."""
+        self._db.execute(
+            "DELETE FROM responses WHERE model = ? AND prompt_hash = ?",
+            (self.model_key, content_hash(prompt)),
+        )
+        self._db.commit()

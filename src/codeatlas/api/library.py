@@ -28,7 +28,7 @@ from codeatlas.index.pipeline import DB_NAME, MANIFEST_NAME
 from codeatlas.index.store import SCHEMA_VERSION, ChunkStore
 from codeatlas.ingest.git import list_tree
 from codeatlas.llm.base import LLM
-from codeatlas.llm.factory import DEFAULT_LLM, build_llm
+from codeatlas.llm.factory import build_llm
 from codeatlas.retrieve.base import Retriever
 from codeatlas.retrieve.factory import RetrieverContext, build_retriever, retriever_entry
 from codeatlas.retrieve.filters import check_filters
@@ -77,7 +77,7 @@ class Library:
         self,
         home: Path | None = None,
         *,
-        llm_spec: str = DEFAULT_LLM,
+        llm_spec: str | None = None,
         llm_factory: LLMFactory | None = None,
         context: RetrieverContext | None = None,
     ) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from codeatlas.index.pipeline import build_index
 from codeatlas.ingest.chunker import get_chunker
 from codeatlas.llm.base import LLMError, LLMResponse
 from codeatlas.llm.cache import CachedLLM
+from codeatlas.llm.groq import GroqLLM
 from codeatlas.retrieve.factory import RetrieverContext
 from codeatlas.tours.cache import TOUR_NAME, save_tour
 
@@ -144,6 +146,65 @@ def test_agent_streams_each_step(client: TestClient, key: str) -> None:
     assert got[-1][1]["route"] == "flow" and got[-1][1]["tool_calls"][0]["ok"]
     agent = ask(client, key, "What checks the token?", "agent")
     assert [kind for kind, _ in agent] == ["status", "tool", "answer"]
+
+
+@pytest.mark.parametrize(
+    "mode,question,calls",
+    [
+        ("rag", "validate_token", 1),
+        ("agent", "What checks the token?", 2),
+        ("routed", "How does a token eventually get checked?", 2),
+        ("routed", "validate_token", 1),
+        ("routed", "Who calls `validate_token`?", 1),
+    ],
+)
+def test_groq_through_default_api_factory(
+    library: Library,
+    key: str,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    question: str,
+    calls: int,
+) -> None:
+    from codeatlas.llm import factory
+    from tests.test_groq import Reply, ok
+
+    requests: list[dict[str, Any]] = []
+    reference_answer = "`validate_token` is called there [pkg/auth.py:19]."
+    expected = reference_answer if question.startswith("Who calls") else ANSWER
+
+    def transport(url: str, headers: dict[str, str], body: bytes, timeout: float) -> Reply:
+        request = json.loads(body)
+        requests.append(request)
+        json_mode = "response_format" in request
+        prompt = request["messages"][0]["content"]
+        text = (
+            reference_answer
+            if "call to pkg.auth.validate_token" in prompt
+            else Model(json_mode).generate(prompt).text
+        )
+        return ok(text, prompt_tokens=5, completion_tokens=2)
+
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "fake-key")
+    monkeypatch.setenv("GROQ_MODEL", "integration-model")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(factory, "GroqLLM", partial(GroqLLM, transport=transport))
+    groq_library = Library(library.home, context=RetrieverContext(embedder_factory=FakeEmbedder))
+    with TestClient(create_app(groq_library, allowed_hosts=["testserver"])) as client:
+        answer = ask(client, key, question, mode)[-1][1]
+        assert answer["text"] == expected and not answer["abstained"]
+        assert answer["model"].startswith("groq:integration-model|")
+        assert answer["llm_calls"] == calls
+        assert (answer["input_tokens"], answer["output_tokens"]) == (5 * calls, 2 * calls)
+        assert answer["latency_ms"] >= 0 and not answer["cached"]
+        assert answer["claims"][0]["citations"][0]["status"] == "verified"
+        if calls == 2:
+            assert answer["tool_calls"][0]["tool"] == "go_to_definition"
+        again = ask(client, key, question, mode)[-1][1]
+        assert again["cached"] and again["text"] == answer["text"]
+    assert len(requests) == calls
+    assert all("tools" not in request and "tool_choice" not in request for request in requests)
 
 
 def test_model_failure_ends_the_stream_with_an_error(

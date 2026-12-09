@@ -2,6 +2,7 @@
 
 Accepted forms: ``[a/b.py:10-20]``, ``[a.py:7]``, ``[a.py:1-2, b.py:3-4]``, ``[a.py:1-2, 8-9]``
 (the path carries over), with optional backticks. Anything else in brackets is ordinary text.
+The Unicode citation delimiters ``【...】`` are also accepted; the reference syntax is identical.
 """
 
 from __future__ import annotations
@@ -9,7 +10,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-_BRACKET = re.compile(r"\[([^\[\]\n]*:\d+[^\[\]\n]*)\]")
+_BRACKET = re.compile(
+    r"(?:(?P<ascii>\[)|【)(?P<inner>[^\[\]【】\n]*:\d+[^\[\]【】\n]*)(?(ascii)\]|】)"
+)
 _REF = re.compile(
     r"^(?:(?P<path>[^\s:,;]+\.\w+)\s*:\s*)?(?P<start>\d+)(?:\s*[-–]\s*(?P<end>\d+))?$"
 )
@@ -121,11 +124,13 @@ def parse_answer(text: str) -> list[ParsedClaim]:
                 continue
             claim = ParsedClaim(start=offset + skip + start, end=offset + skip + end, text="")
             for match in _BRACKET.finditer(sentence):
-                parsed = parse_bracket(match.group(1))
+                parsed = parse_bracket(match.group("inner"))
                 if parsed:
                     claim.citations += parsed
                     claim.brackets.append((claim.start + match.start(), claim.start + match.end()))
-            plain = _BRACKET.sub(lambda m: "" if parse_bracket(m.group(1)) else m.group(), sentence)
+            plain = _BRACKET.sub(
+                lambda m: "" if parse_bracket(m.group("inner")) else m.group(), sentence
+            )
             claim.text = re.sub(r"\s+([.,;!?])", r"\1", " ".join(plain.split()))
             claim.symbols = mentioned_symbols(claim.text)
             # A line holding only citations supports the sentence before it.

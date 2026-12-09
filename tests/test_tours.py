@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from codeatlas.ingest.chunker import get_chunker
 from codeatlas.ingest.repo import resolve_repository
 from codeatlas.llm.base import LLMError, LLMResponse
 from codeatlas.llm.cache import CachedLLM
+from codeatlas.llm.groq import GroqLLM
 from codeatlas.tours.build import first_sentence
 from codeatlas.tours.cache import TOUR_NAME, load_tour, save_tour, tour_from_index
 from codeatlas.tours.code import MAX_DEPTH, CallGraph, pagerank
@@ -361,6 +363,43 @@ def test_narration_keeps_only_checked_sentences(indexed: tuple[Repository, Path]
         assert all(s.narrated and "runs here [" in s.text for s in walkthrough.steps[1:])
     assert tour.checks.narration_rejected == len(tour.walkthroughs)
     assert "Model wording accepted" in to_markdown(tour)
+
+
+def test_groq_cli_tour_narration(
+    indexed: tuple[Repository, Path],
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from codeatlas.llm import factory
+    from tests.test_groq import Reply, ok
+
+    writer = Writer()
+
+    def transport(url: str, headers: dict[str, str], body: bytes, timeout: float) -> Reply:
+        request = json.loads(body)
+        assert request["response_format"] == {"type": "json_object"}
+        assert "tools" not in request
+        return ok(writer.generate(request["messages"][0]["content"]).text)
+
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "fake-key")
+    monkeypatch.setenv("GROQ_MODEL", "tour-model")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(factory, "GroqLLM", partial(GroqLLM, transport=transport))
+    repo, directory = indexed
+    args = ["tour", repo.local_path, "--home", str(home), "--narrate", "--json"]
+    assert codeatlas.cli.main(args) == 0
+    tour = Tour.model_validate_json(capsys.readouterr().out)
+    assert tour.model is not None and tour.model.startswith("groq:tour-model|")
+    assert any(c.narrated for c in tour.clusters)
+    assert all("magic" not in c.summary for c in tour.clusters)
+    assert any(s.narrated for w in tour.walkthroughs for s in w.steps)
+    assert load_tour(directory) == tour
+    count = len(writer.prompts)
+    assert count > 0
+    assert codeatlas.cli.main(args) == 0
+    assert len(writer.prompts) == count  # all prompts came from the shared LLM cache
 
 
 def test_the_requested_citation_form_is_one_the_checker_reads(

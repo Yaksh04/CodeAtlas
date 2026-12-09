@@ -9,6 +9,7 @@ description = "Structure-aware, agentic codebase intelligence: AST retrieval, co
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "groq>=1.7,<2",  # official Groq SDK transport; Gemini keeps its standard-library client
     # 0.26.0 returns corrupted Node objects (garbage positions, then an access violation) when
     # nodes from `named_children` are read more than once; 0.25.2 does not. Re-test before bumping.
     "tree-sitter==0.25.2",

@@ -27,7 +27,7 @@ codeatlas search https://github.com/pallets/flask "Scaffold.route"
 codeatlas search https://github.com/pallets/flask "where are cookies signed?" --retriever hybrid
 codeatlas graph https://github.com/pallets/flask Scaffold.route   # callers and callees
 
-# needs the GEMINI_API_KEY environment variable
+# needs the selected provider's API key (see LLM setup below)
 codeatlas ask https://github.com/pallets/flask "How is the session cookie signed?"
 codeatlas eval-answers --config configs/answers_hybrid.yaml configs/answers_no_retrieval.yaml
 
@@ -43,6 +43,51 @@ codeatlas eval --config configs/row2_dense_ast.yaml
 codeatlas eval --config configs/row1_dense_fixed.yaml configs/row2_dense_ast.yaml configs/row3_hybrid_ast.yaml
 ```
 
+## LLM setup
+
+Groq uses the official Python SDK, installed by `pip install -e .` (rerun this after updating
+an existing checkout). Gemini keeps its standard-library HTTPS client. Set environment
+variables in the shell that runs CodeAtlas (including the API server). For Groq in PowerShell:
+
+```powershell
+$env:LLM_PROVIDER = "groq"
+$env:GROQ_API_KEY = "<your Groq API key>"
+$env:GROQ_MODEL = "openai/gpt-oss-120b"  # optional; this is the default
+```
+
+For Gemini (the default when `LLM_PROVIDER` is unset):
+
+```powershell
+$env:LLM_PROVIDER = "gemini"
+$env:GEMINI_API_KEY = "<your Gemini API key>"
+```
+
+In bash/zsh, use `export LLM_PROVIDER=groq`, `export GROQ_API_KEY="..."` and optionally
+`export GROQ_MODEL="..."` (or the Gemini equivalents). Variables are read from the process
+environment; `.env` files are not loaded automatically. Only the selected provider's key is
+required. Keep keys out of source control.
+
+The selection applies to `ask` in `rag`, `agent` and `routed` modes, `serve`, `tour --narrate`
+and the default faithfulness judge. An explicit `--model groq:<model>` or
+`--model gemini:<model>` (or `--judge`) overrides `LLM_PROVIDER`; `--model groq` uses
+`GROQ_MODEL`. Existing evaluation and HyDE YAML files pin Gemini for reproducibility: to run
+them with Groq, change their `llm` setting to `groq` or `groq:<model>` in a copied config.
+
+Groq uses its [chat completions API](https://console.groq.com/docs/api-reference) and
+[JSON object mode](https://console.groq.com/docs/structured-outputs). Agent tool calls keep
+CodeAtlas's existing `{"tool": "name", "args": {...}}` / `{"answer": "..."}` protocol.
+Prompts, citation checks and token/latency reporting use the existing shared paths. Responses
+are cached separately by provider, model, generation settings, JSON mode and prompt.
+
+RAG, Agent and routed answers share a locally validated `claims` / `evidence_ids` contract.
+The backend assigns `E1`, `E2`, etc. to excerpts actually shown, resolves selected IDs to the
+existing source spans, and applies the citation verifier before rendering source links.
+Missing or invalid references allow one answer-only repair using the same evidence, without
+repeating retrieval or the agent loop. Failed repairs withhold unsupported claims and explain
+the failure; verified claims can still be displayed. Versioned prompts isolate older cached
+answers, and invalid answer/repair entries are evicted. Validated repairs can replace a bad
+cached answer. This contract does not require provider-native JSON schemas.
+
 ## Tour a repository
 ```
 # groups of files, walkthroughs from the entry points, and a reading list; no API key needed
@@ -52,7 +97,7 @@ codeatlas tour https://github.com/pallets/flask --rev <sha> --narrate
 ```
 
 ## Web interface
-Needs Node.js 24 or newer, and `GEMINI_API_KEY` to answer questions.
+Needs Node.js 24 or newer, and the selected provider's API key to answer questions (see LLM setup).
 
 ```
 python scripts/web.py install   # packages are kept outside the checkout

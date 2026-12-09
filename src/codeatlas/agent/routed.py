@@ -6,6 +6,7 @@ from codeatlas.agent.loop import Agent
 from codeatlas.agent.router import Route, route_question
 from codeatlas.agent.tools import Toolbox
 from codeatlas.answer.answerer import Answerer, Progress
+from codeatlas.answer.evidence import EvidenceRegistry
 from codeatlas.answer.prompt import rag_prompt
 from codeatlas.core.models import Answer, Citation, ToolResult
 from codeatlas.verify.citations import mentioned_symbols
@@ -43,5 +44,8 @@ class RoutedAnswerer:
             for result in results:
                 progress("tool", result)
         evidence: list[Citation] = [span for r in results for span in r.spans]
-        prompt = rag_prompt(question, [r.output for r in results])
-        return self.answerer.answer_from_prompt(question, prompt, evidence, tool_calls=results)
+        registry = EvidenceRegistry(evidence)
+        prompt = rag_prompt(question, [registry.label(r.output, r.spans) for r in results])
+        return self.answerer.answer_from_prompt(
+            question, prompt, evidence, tool_calls=results, registry=registry
+        )

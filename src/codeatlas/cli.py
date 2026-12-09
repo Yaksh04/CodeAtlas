@@ -47,7 +47,7 @@ from codeatlas.ingest.chunker import get_chunker
 from codeatlas.ingest.git import GitError
 from codeatlas.ingest.repo import resolve_repository
 from codeatlas.llm.base import LLMError
-from codeatlas.llm.factory import DEFAULT_LLM, build_llm
+from codeatlas.llm.factory import build_llm
 from codeatlas.retrieve.factory import RetrieverContext, build_retriever, retriever_entry
 from codeatlas.retrieve.filters import FILTERS, KINDS, TESTS
 from codeatlas.retrieve.filters import search as filtered_search
@@ -552,7 +552,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="callers",
         help="callers: hybrid, with call sites first for 'who calls X' questions",
     )
-    p.add_argument("--model", default=DEFAULT_LLM, help="provider:model")
+    p.add_argument("--model", default=None, help="provider:model (default: LLM_PROVIDER or gemini)")
     p.add_argument("-k", type=int, default=8, help="chunks shown to the model")
     p.add_argument(
         "--mode",
@@ -588,7 +588,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--answers", type=Path, help="an answer run folder (holds answers.jsonl)")
     p.add_argument("--repo", help="the repository those answers are about")
     p.add_argument("--rev", help="and the commit")
-    p.add_argument("--judge", default=DEFAULT_LLM, help="provider:model that judges")
+    p.add_argument("--judge", default=None, help="provider:model (default: LLM_PROVIDER or gemini)")
     p.add_argument("--sample", type=int, default=0, help="also draw N sentences for a person")
     p.add_argument("--agreement", type=Path, help="compare a person's labels with the judge's")
     p.add_argument(
@@ -604,7 +604,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--narrate", action="store_true", help="let the model word it (uses the model quota)"
     )
     p.add_argument("--rebuild", action="store_true", help="replace a stored tour")
-    p.add_argument("--model", default=DEFAULT_LLM, help="provider:model")
+    p.add_argument("--model", default=None, help="provider:model (default: LLM_PROVIDER or gemini)")
     p.add_argument("--out", type=Path, default=None, help="write to a file instead of the screen")
     p.add_argument("--json", action="store_true", help="the full record instead of Markdown")
     p.set_defaults(func=cmd_tour)
@@ -640,7 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--home", type=Path, default=None, help="data dir (default: ~/.codeatlas)")
     p.add_argument("--web", type=Path, default=None, help="folder with the built web page")
-    p.add_argument("--model", default=DEFAULT_LLM, help="provider:model")
+    p.add_argument("--model", default=None, help="provider:model (default: LLM_PROVIDER or gemini)")
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser(
