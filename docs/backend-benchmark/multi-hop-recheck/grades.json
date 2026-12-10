@@ -1,0 +1,41 @@
+{
+  "rag": {
+    "m01": {"pass": true, "facts_met": 3},
+    "m02": {"pass": true, "facts_met": 2},
+    "m03": {
+      "pass": false,
+      "facts_met": 2,
+      "note": "Explains the lookup call and invoke-or-reraise branch. Omits the blueprint and application precedence and the exception-class MRO."
+    }
+  },
+  "agent": {
+    "m01": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Explains the filename handoff and execution. Omits resolving against root_path and loading the resulting values via from_object."
+    },
+    "m02": {"pass": true, "facts_met": 2},
+    "m03": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Finds the inherited handler lookup and describes blueprint precedence. Leaves the absence of a status-code bucket for this exception and the handler's argument unstated."
+    }
+  },
+  "routed": {
+    "m01": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Explains the filename handoff and execution. Omits resolving against root_path and loading the resulting values via from_object."
+    },
+    "m02": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Shows registration. Misses the response-processing callback loop and its return-value assignment."
+    },
+    "m03": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Explains the lookup arguments, scope precedence, and re-raise. Omits the non-HTTP bucket rule, class MRO, and handler invocation."
+    }
+  }
+}

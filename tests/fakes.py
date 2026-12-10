@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Sequence
 
 import numpy as np
@@ -10,6 +11,12 @@ import numpy as np
 from codeatlas.index.embedder import EmbedderConfig, Vectors
 from codeatlas.llm.base import LLMResponse
 from codeatlas.retrieve.tokenize import tokenize
+
+
+def evidence_reply(*claims: tuple[str, list[str]]) -> str:
+    if not claims:
+        return json.dumps({"claims": [], "abstain": True})
+    return json.dumps({"claims": [{"text": text, "evidence_ids": ids} for text, ids in claims]})
 
 
 class FakeEmbedder:

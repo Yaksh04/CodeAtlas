@@ -12,6 +12,9 @@ Contributor/agent notes: [CLAUDE.md](CLAUDE.md)
 Results and what they do not show: [docs/REPORT.md](docs/REPORT.md). Diagrams:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+The [backend query benchmark](docs/backend-benchmark/README.md) compares BM25, RAG,
+agentic tool calling, and Routed across four query types, with screenshots and per-query scores.
+
 ```
 pip install -e ".[dev,dense,api]"   # "dense" pulls in PyTorch for the embedding models
 

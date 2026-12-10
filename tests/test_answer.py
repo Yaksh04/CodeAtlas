@@ -23,7 +23,7 @@ from codeatlas.llm.base import LLMError, LLMResponse
 from codeatlas.llm.cache import CachedLLM
 from codeatlas.retrieve.factory import RetrieverContext
 
-from .fakes import FakeEmbedder
+from .fakes import FakeEmbedder, evidence_reply
 from .test_eval_runner import write_dataset
 
 
@@ -51,87 +51,88 @@ def answerer(repo: Repository, home: Path, reply: str, **kwargs: object) -> Answ
 
 
 GOOD = "`validate_token` checks the token shape [pkg/auth.py:4-6]."
+GOOD_REPLY = evidence_reply(("`validate_token` checks the token shape.", ["E1"]))
 
 
 def test_prompt_shows_numbered_committed_lines(sample_repo: Repository, home: Path) -> None:
-    a = answerer(sample_repo, home, GOOD, k=2)
+    a = answerer(sample_repo, home, GOOD_REPLY, k=2)
     a.ask("validate_token")
     (prompt,) = a.llm.prompts  # type: ignore[attr-defined]
     assert "=== pkg/auth.py lines 4-6 (pkg.auth.validate_token)" in prompt
     assert '4| def validate_token(token: str) -> bool:\n5|     """Check' in prompt
-    assert "Question: validate_token" in prompt and "INSUFFICIENT_EVIDENCE" in prompt
+    assert "Question: validate_token" in prompt and '"abstain": true' in prompt
+    assert "E1: pkg/auth.py lines 4-6" in prompt
 
 
-def test_good_answer_passes_through_unchanged(sample_repo: Repository, home: Path) -> None:
-    answer = answerer(sample_repo, home, GOOD).ask("validate_token")
+def test_good_answer_renders_source_links(sample_repo: Repository, home: Path) -> None:
+    answer = answerer(sample_repo, home, GOOD_REPLY).ask("validate_token")
     assert not answer.abstained and answer.text == GOOD
     (claim,) = answer.claims
     assert claim.supported and claim.citations[0].status is CitationStatus.VERIFIED
     assert answer.evidence and answer.retrieval and answer.input_tokens == 100
 
 
-def test_bad_citations_are_removed_and_unsupported_claims_marked(
+def test_bad_evidence_and_unsupported_claims_are_withheld(
     sample_repo: Repository, home: Path
 ) -> None:
-    reply = (
-        "`validate_token` checks the shape [pkg/auth.py:4-6, pkg/ghost.py:1-2].\n"
-        "It then calls `send_email` [pkg/auth.py:4-6].\n"
-        "`PhantomClass` stores the result.\n"
-        "That is all."
+    reply = evidence_reply(
+        ("`validate_token` checks the shape.", ["E1", "E99"]),
+        ("It then calls `send_email`.", ["E1"]),
+        ("`PhantomClass` stores the result.", []),
+        ("That is all.", []),
     )
     answer = answerer(sample_repo, home, reply).ask("validate_token")
-    assert answer.text == (
-        "`validate_token` checks the shape [pkg/auth.py:4-6].\n"
-        "It then calls `send_email`. [unverified]\n"
-        "`PhantomClass` stores the result. [unverified]\n"
-        "That is all."
-    )
+    assert answer.text.startswith("`validate_token` checks the shape [pkg/auth.py:4-6].")
+    assert "one answer-repair attempt did not fully resolve" in answer.text
+    assert all(s not in answer.text for s in ("send_email", "PhantomClass", "That is all"))
     assert answer.raw_text == reply and not answer.abstained
+    assert answer.llm_calls == 2
     statuses = [c.status for claim in answer.claims for c in claim.citations]
-    assert statuses == [
-        CitationStatus.VERIFIED,
-        CitationStatus.BAD_FILE,
-        CitationStatus.SYMBOL_MISSING,
-    ]
-    assert [c.needs_support for c in answer.claims] == [True, True, True, False]
+    assert statuses == [CitationStatus.VERIFIED, CitationStatus.SYMBOL_MISSING]
+    assert [c.supported for c in answer.claims] == [True, False, False, False]
 
 
 def test_answer_with_nothing_verifiable_becomes_an_abstention(
     sample_repo: Repository, home: Path
 ) -> None:
-    reply = "`validate_token` uses RSA keys [pkg/crypto.py:1-9]."
+    reply = evidence_reply(("`sign_with_rsa` uses RSA keys.", ["E1"]))
     answer = answerer(sample_repo, home, reply).ask("validate_token")
-    assert answer.abstained and answer.abstain_reason == "unverifiable"
-    assert answer.text == ABSTAIN_MESSAGE and "RSA" in answer.raw_text
+    assert answer.abstained and answer.abstain_reason == "evidence_repair_failed"
+    assert "No verified answer" in answer.text and "RSA" not in answer.text
+    assert "RSA" in answer.raw_text
 
 
 def test_uncited_prose_is_never_shown(sample_repo: Repository, home: Path) -> None:
     answer = answerer(sample_repo, home, "Trust me, it works.").ask("validate_token")
-    assert answer.abstained and answer.text == ABSTAIN_MESSAGE
+    assert answer.abstained and answer.abstain_reason == "evidence_repair_failed"
+    assert "Trust me" not in answer.text
 
 
-@pytest.mark.parametrize("reply", ["INSUFFICIENT_EVIDENCE", "`INSUFFICIENT_EVIDENCE`."])
+@pytest.mark.parametrize(
+    "reply", [evidence_reply(), "INSUFFICIENT_EVIDENCE", "`INSUFFICIENT_EVIDENCE`."]
+)
 def test_model_abstention(sample_repo: Repository, home: Path, reply: str) -> None:
     answer = answerer(sample_repo, home, reply).ask("validate_token")
     assert answer.abstained and answer.abstain_reason == "model" and answer.claims == []
+    assert answer.text == ABSTAIN_MESSAGE
 
 
 def test_nothing_retrieved_abstains_without_calling_the_model(
     sample_repo: Repository, home: Path
 ) -> None:
-    a = answerer(sample_repo, home, GOOD)
+    a = answerer(sample_repo, home, GOOD_REPLY)
     answer = a.ask("zzzz qqqq")
     assert answer.abstain_reason == "no_evidence" and a.llm.prompts == []  # type: ignore[attr-defined]
 
 
 def test_evidence_budget_limits_and_truncates(sample_repo: Repository, home: Path) -> None:
-    small = answerer(sample_repo, home, GOOD, max_evidence_chars=500, k=8)
+    small = answerer(sample_repo, home, evidence_reply(), max_evidence_chars=500, k=8)
     answer = small.ask("token database user record shape")
     prompt = small.llm.prompts[0]  # type: ignore[attr-defined]
     assert 0 < len(answer.evidence) < len(answer.retrieval)
     assert prompt.count("=== ") == len(answer.evidence)
 
-    tiny = answerer(sample_repo, home, GOOD, max_evidence_chars=60, k=1)
+    tiny = answerer(sample_repo, home, evidence_reply(), max_evidence_chars=60, k=1)
     only = tiny.ask("validate_token").evidence[0]
     assert only.end_line < 6  # one oversized chunk is cut, and the record says so
 
@@ -149,10 +150,10 @@ def test_no_retrieval_shows_no_code_but_still_verifies(sample_repo: Repository, 
 def reply_by_question(prompt: str) -> str:
     question = prompt.rsplit("Question: ", 1)[1]
     if "validate_token" in question:
-        return GOOD
+        return GOOD_REPLY
     if "primary key" in question:
-        return "`getUserById` is the one [pkg/ghost.py:1]."
-    return "INSUFFICIENT_EVIDENCE"
+        return evidence_reply(("`missing_user_lookup` resolves the user.", ["E1"]))
+    return evidence_reply()
 
 
 def eval_config(tmp: Path, repo: Repository, name: str, mode: str = "rag") -> Path:
@@ -192,16 +193,16 @@ def test_answer_eval_metrics(tmp_path: Path, sample_repo: Repository, home: Path
         ScriptedLLM(reply_by_question),
     )
     m = json.loads((out / "metrics.json").read_text())
-    # q1 good, q2 only a fabricated citation, q3 model abstains, q4 unanswerable and abstains
+    # q1 good, q2 unsupported claim, q3 model abstains, q4 unanswerable and abstains
     assert (m["questions"], m["answerable"], m["unanswerable"]) == (4, 3, 1)
     assert m["citations"] == 2 and m["citation_validity"] == 0.5
-    assert m["citations_by_status"]["bad_file"] == 1
+    assert m["citations_by_status"]["symbol_missing"] == 1
     assert m["answered_answerable"] == pytest.approx(1 / 3, abs=1e-4)
     assert m["abstained_unanswerable"] == 1.0 and m["abstention_accuracy"] == 0.5
-    assert m["abstain_reasons"] == {"unverifiable": 1, "model": 2}
+    assert m["abstain_reasons"] == {"evidence_repair_failed": 1, "model": 2}
     assert m["cited_gold"] == pytest.approx(1 / 3, abs=1e-4)
     assert m["evidence_has_gold"] == 1.0 and m["complete"] and m["errors"] == 0
-    assert m["usage"]["input_tokens"] == 400
+    assert m["usage"]["input_tokens"] == 500
 
     snapshot = json.loads((out / "config.json").read_text())
     assert snapshot["model_key"] == "scripted" and snapshot["prompt_version"]
@@ -213,7 +214,9 @@ def test_answer_eval_reruns_from_cache_identically(
     tmp_path: Path, sample_repo: Repository, home: Path
 ) -> None:
     path = eval_config(tmp_path, sample_repo, "rag")
-    inner = ScriptedLLM(reply_by_question)
+    inner = ScriptedLLM(
+        lambda prompt: GOOD_REPLY if "Where is validate_token" in prompt else evidence_reply()
+    )
     with CachedLLM(inner, tmp_path / "llm.sqlite") as llm:
         first, second = run(tmp_path, path, home, llm), run(tmp_path, path, home, llm)
     assert len(inner.prompts) == 4  # the second run asked nothing
@@ -225,7 +228,12 @@ def test_answer_eval_reruns_from_cache_identically(
 def test_comparison_of_rag_and_no_retrieval(
     tmp_path: Path, sample_repo: Repository, home: Path
 ) -> None:
-    llm = ScriptedLLM(reply_by_question)
+    def reply(prompt: str) -> str:
+        if "Answer contract:" in prompt:
+            return reply_by_question(prompt)
+        return GOOD if "Where is validate_token" in prompt else "INSUFFICIENT_EVIDENCE"
+
+    llm = ScriptedLLM(reply)
     rag = run(tmp_path, eval_config(tmp_path, sample_repo, "rag"), home, llm)
     control = run(tmp_path, eval_config(tmp_path, sample_repo, "ctl", "no_retrieval"), home, llm)
     report = compare_answer_runs([rag, control])
@@ -270,7 +278,10 @@ def test_cli_ask_prints_checked_answer_and_writes_trace(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    reply = "`validate_token` checks the shape [pkg/auth.py:4-6] [pkg/ghost.py:3]."
+    reply = evidence_reply(
+        ("`validate_token` checks the shape.", ["E1"]),
+        ("`send_email` sends mail.", ["E1"]),
+    )
     monkeypatch.setattr(
         codeatlas.cli,
         "build_llm",
@@ -284,7 +295,7 @@ def test_cli_ask_prints_checked_answer_and_writes_trace(
     out = capsys.readouterr().out
     assert code == 0
     assert "checks the shape [pkg/auth.py:4-6]." in out
-    assert "1 of 2 passed" in out and "rejected pkg/ghost.py:3-3  bad_file" in out
+    assert "1 of 2 passed" in out and "rejected pkg/auth.py:4-6  symbol_missing" in out
     assert json.loads(trace.read_text(encoding="utf-8"))["claims"]
 
 
@@ -313,7 +324,7 @@ def test_cli_graph(sample_repo: Repository, home: Path, capsys: pytest.CaptureFi
 def test_context_factory_is_used_for_dense(sample_repo: Repository, home: Path) -> None:
     built = build_answerer(
         sample_repo,
-        ScriptedLLM(GOOD),
+        ScriptedLLM(GOOD_REPLY),
         retriever=("hybrid", {}),
         home=home,
         context=lambda: RetrieverContext(home=home, embedder_factory=FakeEmbedder),

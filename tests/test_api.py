@@ -12,7 +12,13 @@ import pytest
 
 from codeatlas.api.library import Library, NotFound
 from codeatlas.api.subgraph import answer_graph, neighbourhood
-from codeatlas.core.models import Citation, CitationStatus, Repository, VerifiedCitation
+from codeatlas.core.models import (
+    Citation,
+    CitationStatus,
+    Repository,
+    RetrievalResult,
+    VerifiedCitation,
+)
 from codeatlas.index.pipeline import build_index
 from codeatlas.ingest.chunker import get_chunker
 from codeatlas.llm.base import LLMError, LLMResponse
@@ -21,7 +27,7 @@ from codeatlas.llm.groq import GroqLLM
 from codeatlas.retrieve.factory import RetrieverContext
 from codeatlas.tours.cache import TOUR_NAME, save_tour
 
-from .fakes import FakeEmbedder
+from .fakes import FakeEmbedder, evidence_reply
 
 fastapi = pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
@@ -30,6 +36,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from codeatlas.api.app import create_app  # noqa: E402
 
 ANSWER = "`validate_token` checks the token shape [pkg/auth.py:4-6]."
+ANSWER_REPLY = evidence_reply(("`validate_token` checks the token shape.", ["E1"]))
 
 
 class Model:
@@ -44,12 +51,10 @@ class Model:
     def generate(self, prompt: str) -> LLMResponse:
         if self.failure:
             raise self.failure
-        if not self.json_mode:
-            text = ANSWER
-        elif "4| def validate_token" not in prompt:
+        if self.json_mode and "4| def validate_token" not in prompt:
             text = json.dumps({"tool": "go_to_definition", "args": {"symbol": "validate_token"}})
         else:
-            text = json.dumps({"answer": ANSWER})
+            text = ANSWER_REPLY
         return LLMResponse(text=text, input_tokens=5, output_tokens=2)
 
 
@@ -139,13 +144,41 @@ def test_single_pass_streams_retrieval_then_answer(client: TestClient, key: str)
     assert [n["name"] for n in cited] == ["pkg.auth.validate_token"]
 
 
+def test_rag_flow_includes_callee_outside_base_results(
+    client: TestClient, library: Library, key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened = library._open(key)
+    caller = next(
+        chunk
+        for chunk in opened.chunks.values()
+        if chunk.qualified_name == "pkg.auth.HTTPAuthMiddleware.process_request"
+    )
+    base = library._retriever(opened, "callers")
+    first = RetrievalResult(chunk_id=caller.id, rank=1, score=1, stage="test")
+    monkeypatch.setattr(base, "retrieve", lambda query, k: [first])
+
+    flow = ask(client, key, "Trace how process_request checks a token.")
+    assert [kind for kind, _ in flow] == ["status", "retrieval", "answer"]
+    _, callee = flow[1][1]
+    assert callee["name"] == "pkg.auth.validate_token"
+    assert callee["found_by"][0]["stage"] == "graph"
+    assert any(
+        span["file_path"] == "pkg/auth.py" and span["start_line"] == 4
+        for span in flow[-1][1]["evidence"]
+    )
+    single = ask(client, key, "Where is process_request defined?")
+    assert [hit["name"] for hit in single[1][1]] == [caller.qualified_name]
+
+
 def test_agent_streams_each_step(client: TestClient, key: str) -> None:
     got = ask(client, key, "How does a token eventually get checked?", "routed")
     assert [kind for kind, _ in got] == ["status", "route", "tool", "answer"]
     assert got[1][1] == "flow" and got[2][1]["tool"] == "go_to_definition"
     assert got[-1][1]["route"] == "flow" and got[-1][1]["tool_calls"][0]["ok"]
+    assert got[-1][1]["text"] == ANSWER and not got[-1][1]["abstained"]
     agent = ask(client, key, "What checks the token?", "agent")
     assert [kind for kind, _ in agent] == ["status", "tool", "answer"]
+    assert agent[-1][1]["text"] == ANSWER and not agent[-1][1]["abstained"]
 
 
 @pytest.mark.parametrize(
@@ -170,7 +203,7 @@ def test_groq_through_default_api_factory(
     from tests.test_groq import Reply, ok
 
     requests: list[dict[str, Any]] = []
-    reference_answer = "`validate_token` is called there [pkg/auth.py:19]."
+    reference_answer = "`validate_token` is called there [pkg/auth.py:18-19]."
     expected = reference_answer if question.startswith("Who calls") else ANSWER
 
     def transport(url: str, headers: dict[str, str], body: bytes, timeout: float) -> Reply:
@@ -179,7 +212,7 @@ def test_groq_through_default_api_factory(
         json_mode = "response_format" in request
         prompt = request["messages"][0]["content"]
         text = (
-            reference_answer
+            evidence_reply(("`validate_token` is called there.", ["E1"]))
             if "call to pkg.auth.validate_token" in prompt
             else Model(json_mode).generate(prompt).text
         )

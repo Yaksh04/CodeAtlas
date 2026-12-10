@@ -1,0 +1,107 @@
+repo: https://github.com/pallets/flask
+rev: 22d924701a6ae2e4cd01e9a15bbaf3946094af65
+questions:
+  - id: d01
+    type: direct_function_calling
+    question: "Use go_to_definition for `get_debug_flag`. Report its source location."
+    symbol: get_debug_flag
+    gold:
+      - [src/flask/helpers.py, 28, 33]
+    facts:
+      - "Identifies get_debug_flag in src/flask/helpers.py, with a passing citation to the definition."
+  - id: d02
+    type: direct_function_calling
+    question: "Use go_to_definition for `has_app_context`. Report its source location."
+    symbol: has_app_context
+    gold:
+      - [src/flask/ctx.py, 228, 235]
+    facts:
+      - "Identifies has_app_context in src/flask/ctx.py, with a passing citation to the definition."
+  - id: d03
+    type: direct_function_calling
+    question: "Use go_to_definition for `get_root_path`. Report its source location."
+    symbol: get_root_path
+    gold:
+      - [src/flask/helpers.py, 577, 631]
+    facts:
+      - "Identifies get_root_path in src/flask/helpers.py, with a passing citation to the definition."
+  - id: s01
+    type: single_hop
+    question: "How is the expiry time of a session cookie decided?"
+    gold:
+      - [src/flask/sessions.py, 223, 231]
+    facts:
+      - "For a permanent session the expiration is the current UTC time plus the configured permanent session lifetime."
+      - "For a non-permanent session the expiration is None, so the cookie is tied to the browser session."
+  - id: s02
+    type: single_hop
+    question: "How is the default endpoint name derived from a view function?"
+    gold:
+      - [src/flask/sansio/scaffold.py, 701, 706]
+    facts:
+      - "The default endpoint name is the view function's __name__."
+  - id: s03
+    type: single_hop
+    question: "When does Flask escape variables automatically in templates?"
+    gold:
+      - [src/flask/sansio/app.py, 536, 547]
+    facts:
+      - "By default autoescaping is enabled for .html, .htm, .xml, .xhtml and .svg filenames."
+      - "Autoescaping also applies when the template has no filename."
+  - id: m01
+    type: multi_hop
+    question: "Trace how loading Flask configuration from an environment variable ends up executing a Python file."
+    gold:
+      - [src/flask/config.py, 102, 124]
+      - [src/flask/config.py, 204, 215]
+    facts:
+      - "Config.from_envvar reads the variable as a filename and passes it to from_pyfile."
+      - "Config.from_pyfile resolves the path against root_path, reads and compiles the file, then executes it in a module namespace."
+      - "Config.from_pyfile loads values from that module by calling from_object."
+  - id: m02
+    type: multi_hop
+    question: "Trace how a function registered with after_this_request gets run on the response."
+    gold:
+      - [src/flask/ctx.py, 140, 149]
+      - [src/flask/app.py, 1311, 1319]
+    facts:
+      - "after_this_request gets the active request context and appends the callback to its _after_request_functions list."
+      - "process_response iterates that list and replaces the current response with the return value of each callback."
+  - id: m03
+    type: multi_hop
+    question: "Trace how Flask handles a non-HTTP exception in handle_user_exception, including how it chooses between blueprint and application handlers."
+    gold:
+      - [src/flask/app.py, 801, 809]
+      - [src/flask/sansio/app.py, 831, 846]
+    facts:
+      - "handle_user_exception looks up a handler with the exception and active request blueprints."
+      - "For a non-HTTP exception there is no status-code bucket. It searches the active blueprints before the application and uses the exception class MRO within each."
+      - "It calls the selected handler with the exception, or re-raises if no handler matches."
+  - id: e01
+    type: explanation
+    question: "Explain why a response generator that reads request may need stream_with_context. How does the wrapper keep the context available and clean up the iterator?"
+    gold:
+      - [src/flask/helpers.py, 63, 69]
+      - [src/flask/helpers.py, 114, 143]
+    facts:
+      - "Streaming can iterate after the ordinary request context has ended, when request would be unavailable."
+      - "The wrapper captures the app and request contexts while active and pushes them during iteration."
+      - "It closes the underlying iterator in finally if it has a close method."
+  - id: e02
+    type: explanation
+    question: "Explain how DefaultJSONProvider balances readable and compact JSON responses. How do compact and debug mode interact, and what follows the JSON body?"
+    gold:
+      - [src/flask/json/provider.py, 205, 215]
+    facts:
+      - "Uses two-space indentation when compact is False or when compact is None and debug is on."
+      - "Uses compact separators otherwise, including compact=True in debug mode."
+      - "Appends a newline to the serialized JSON."
+  - id: e03
+    type: explanation
+    question: "Explain why NullSession exists and what happens when application code reads or tries to modify it."
+    gold:
+      - [src/flask/sessions.py, 83, 97]
+    facts:
+      - "NullSession stands in for unavailable sessions and produces a clear diagnostic."
+      - "Reads are permitted against an empty session."
+      - "Mutation raises RuntimeError with guidance to configure a secret key."

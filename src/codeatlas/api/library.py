@@ -20,9 +20,10 @@ from pydantic import BaseModel
 
 from codeatlas.agent.loop import Agent
 from codeatlas.agent.routed import RoutedAnswerer
+from codeatlas.agent.router import Route, route_question
 from codeatlas.agent.tools import Toolbox
 from codeatlas.answer.answerer import Answerer, Progress
-from codeatlas.core.models import Answer, Chunk, GraphEdge, GraphNode, Query, Repository
+from codeatlas.core.models import Answer, Chunk, EdgeType, GraphEdge, GraphNode, Query, Repository
 from codeatlas.core.paths import data_home
 from codeatlas.index.pipeline import DB_NAME, MANIFEST_NAME
 from codeatlas.index.store import SCHEMA_VERSION, ChunkStore
@@ -30,6 +31,7 @@ from codeatlas.ingest.git import list_tree
 from codeatlas.llm.base import LLM
 from codeatlas.llm.factory import build_llm
 from codeatlas.retrieve.base import Retriever
+from codeatlas.retrieve.expand import ExpansionConfig, GraphExpansionRetriever
 from codeatlas.retrieve.factory import RetrieverContext, build_retriever, retriever_entry
 from codeatlas.retrieve.filters import check_filters
 from codeatlas.retrieve.filters import search as filtered_search
@@ -41,6 +43,7 @@ Mode = Literal["rag", "agent", "routed"]
 CHUNKER = "ast"
 MAX_FILE_LINES = 20_000
 EVIDENCE_CHUNKS = 8
+FLOW_EXPANSION = ExpansionConfig(edge_types=(EdgeType.CALLS,), direction="out", seeds=1, slots=2)
 
 LLMFactory = Callable[[bool], AbstractContextManager[LLM]]  # argument: JSON mode
 
@@ -69,6 +72,7 @@ class _Opened:
     source: SourceAtCommit
     directory: Path  # the index
     retrievers: dict[str, Retriever] = field(default_factory=dict)
+    flow_retriever: Retriever | None = None
     tour: Tour | None = None  # built here when none is stored
 
 
@@ -177,6 +181,13 @@ class Library:
             )
         return opened.retrievers[name]
 
+    def _flow_retriever(self, opened: _Opened, base: Retriever) -> Retriever:
+        if opened.flow_retriever is None:
+            opened.flow_retriever = GraphExpansionRetriever(
+                base, opened.chunks.values(), opened.edges, FLOW_EXPANSION
+            )
+        return opened.flow_retriever
+
     def describe_results(self, key: str, results: list[Any]) -> list[dict[str, Any]]:
         """Retrieval results with the code they point at and how each was found."""
         chunks = self._open(key).chunks
@@ -246,6 +257,8 @@ class Library:
     ) -> Answer:
         opened = self._open(key)
         retriever = self._retriever(opened, "callers")
+        if mode == "rag" and route_question(question).route is Route.FLOW:
+            retriever = self._flow_retriever(opened, retriever)
         verifier = CitationVerifier(opened.source, opened.nodes)
         with self._llm_factory(False) as llm:
             answerer = Answerer(

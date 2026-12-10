@@ -1,0 +1,169 @@
+{
+  "rag": {
+    "d01": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "d02": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "d03": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "s01": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Returns None for a non-permanent session. It leaves the browser-session consequence implicit."
+    },
+    "s02": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "s03": {
+      "pass": false,
+      "facts_met": 0,
+      "note": "Abstained after retrieval missed select_jinja_autoescape."
+    },
+    "m01": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Describes compilation and execution. It omits joining the path to root_path and loading values with from_object."
+    },
+    "m02": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Describes invoking the callbacks. It omits replacing the current response with each return value."
+    },
+    "m03": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Describes looking up and invoking a handler. It omits blueprint versus application precedence, the class MRO, and re-raising when no handler matches."
+    },
+    "e01": {
+      "pass": false,
+      "facts_met": 2,
+      "note": "Explains context loss and iterator cleanup. It omits capturing both contexts while the original request is active."
+    },
+    "e02": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Reverses the debug condition when compact is None. Correctly identifies the trailing newline."
+    },
+    "e03": {
+      "pass": true,
+      "facts_met": 3
+    }
+  },
+  "agent": {
+    "d01": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "d02": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "d03": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "s01": {
+      "pass": true,
+      "facts_met": 2
+    },
+    "s02": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "s03": {
+      "pass": true,
+      "facts_met": 2
+    },
+    "m01": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Describes compilation and execution. It omits joining the path to root_path and loading values with from_object."
+    },
+    "m02": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Describes invoking the callbacks. It omits replacing the current response with each return value."
+    },
+    "m03": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Gives the lookup call. It misses the handler selection implementation and the invoke-or-reraise branch."
+    },
+    "e01": {
+      "pass": true,
+      "facts_met": 3
+    },
+    "e03": {
+      "pass": true,
+      "facts_met": 3
+    },
+    "e02": {
+      "pass": false,
+      "facts_met": 2,
+      "note": "Correctly explains the debug condition, compact separators, and trailing newline. The indentation width is missing."
+    }
+  },
+  "routed": {
+    "d01": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "d02": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "d03": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "s01": {
+      "pass": true,
+      "facts_met": 2
+    },
+    "s02": {
+      "pass": true,
+      "facts_met": 1
+    },
+    "s03": {
+      "pass": false,
+      "facts_met": 0,
+      "note": "Abstained after retrieval missed select_jinja_autoescape."
+    },
+    "m01": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Describes compilation and execution. It omits joining the path to root_path and loading values with from_object."
+    },
+    "m02": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Describes invoking the callbacks. It omits replacing the current response with each return value."
+    },
+    "m03": {
+      "pass": false,
+      "facts_met": 1,
+      "note": "Gives the lookup call. It misses the handler selection implementation and the invoke-or-reraise branch."
+    },
+    "e01": {
+      "pass": false,
+      "facts_met": 2,
+      "note": "Explains when the contexts are captured and pushed,. It leaves the finally guarantee for iterator close unstated."
+    },
+    "e03": {
+      "pass": true,
+      "facts_met": 3
+    },
+    "e02": {
+      "pass": false,
+      "facts_met": 2,
+      "note": "Correctly explains the debug condition, compact representation, and trailing newline. The indentation width is missing."
+    }
+  }
+}

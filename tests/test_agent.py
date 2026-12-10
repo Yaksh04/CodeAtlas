@@ -15,7 +15,7 @@ from codeatlas.agent.router import Route, route_question
 from codeatlas.agent.tools import Toolbox
 from codeatlas.answer.answerer import ABSTAIN_MESSAGE, Answerer
 from codeatlas.answer.build import build_answerer
-from codeatlas.core.models import CitationStatus, Repository
+from codeatlas.core.models import Repository
 from codeatlas.eval.answers import AnswerEvalConfig, compare_answer_runs, run_answer_eval
 from codeatlas.eval.routing import from_dataset, load_router_questions, routing_report
 from codeatlas.llm.base import LLMResponse
@@ -23,7 +23,7 @@ from codeatlas.llm.cache import CachedLLM
 from codeatlas.retrieve.factory import RetrieverContext
 
 from .conftest import git
-from .fakes import FakeEmbedder
+from .fakes import FakeEmbedder, evidence_reply
 from .test_eval_runner import write_dataset
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,16 +49,13 @@ def tool(name: str, **args: object) -> str:
     return json.dumps({"tool": name, "args": args})
 
 
-def answer(text: str) -> str:
-    return json.dumps({"answer": text})
-
-
 GOOD = "`validate_token` checks the token shape [pkg/auth.py:4-6]."
+GOOD_REPLY = evidence_reply(("`validate_token` checks the token shape.", ["E1"]))
 
 
 @pytest.fixture
 def answerer(sample_repo: Repository, home: Path) -> Answerer:
-    return build_answerer(sample_repo, Script(GOOD), retriever=("bm25", {}), home=home)
+    return build_answerer(sample_repo, Script(GOOD_REPLY), retriever=("bm25", {}), home=home)
 
 
 @pytest.fixture
@@ -66,7 +63,9 @@ def toolbox(answerer: Answerer, home: Path) -> Toolbox:
     return build_agent(answerer, Script("x"), home=home).toolbox
 
 
-def agent(answerer: Answerer, home: Path, *replies: str, **kwargs: int) -> Agent:
+def agent(
+    answerer: Answerer, home: Path, *replies: str | Callable[[str], str], **kwargs: int
+) -> Agent:
     return build_agent(answerer, Script(*replies), home=home, **kwargs)
 
 
@@ -105,6 +104,41 @@ def test_go_to_definition(toolbox: Toolbox) -> None:
     assert not missing.ok and "try search" in missing.output and missing.spans == []
 
 
+def test_go_to_definition_follows_inheritance_and_prefers_override(
+    sample_repo_path: Path, home: Path
+) -> None:
+    from codeatlas.ingest.repo import resolve_repository
+
+    (sample_repo_path / "pkg" / "base.py").write_text(
+        "class Parent:\n    def receive(self):\n        return 1\n",
+        encoding="utf-8",
+    )
+    (sample_repo_path / "pkg" / "derived.py").write_text(
+        "from .base import Parent\n\n"
+        "class Middle(Parent):\n"
+        "    pass\n\n"
+        "class Child(Middle):\n"
+        "    pass\n\n"
+        "class Override(Child):\n"
+        "    def receive(self):\n"
+        "        return 2\n\n"
+        "class Unrelated:\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    git(sample_repo_path, "add", "-A")
+    git(sample_repo_path, "commit", "-q", "-m", "add inherited method")
+    repo = resolve_repository(str(sample_repo_path), home=home)
+    built = build_answerer(repo, Script(GOOD_REPLY), retriever=("bm25", {}), home=home)
+    box = build_agent(built, Script("unused"), home=home).toolbox
+
+    assert lines(box, "go_to_definition", symbol="Child.receive") == [("pkg/base.py", 2, 3)]
+    assert lines(box, "go_to_definition", symbol="pkg.derived.Override.receive") == [
+        ("pkg/derived.py", 10, 11)
+    ]
+    assert not box.call("go_to_definition", {"symbol": "Unrelated.receive"}).ok
+
+
 def test_find_references_shows_call_sites(toolbox: Toolbox) -> None:
     result = toolbox.call("find_references", {"symbol": "validate_token"})
     assert "resolved call to pkg.auth.validate_token" in result.output
@@ -131,7 +165,7 @@ def test_read_lines_limit(answerer: Answerer, home: Path, sample_repo_path: Path
 
     repo = resolve_repository(str(sample_repo_path), home=home)
     box = build_agent(
-        build_answerer(repo, Script(GOOD), retriever=("bm25", {}), home=home),
+        build_answerer(repo, Script(GOOD_REPLY), retriever=("bm25", {}), home=home),
         Script("x"),
         home=home,
     ).toolbox
@@ -207,10 +241,7 @@ def test_unknown_tool(toolbox: Toolbox) -> None:
     [
         ('{"answer": "hi"}', {"answer": "hi"}),
         ('```json\n{"tool": "list_dir"}\n```', {"tool": "list_dir", "args": {}}),
-        (
-            'Sure! {"tool": "search", "args": {"query": "a"}} then',
-            {"tool": "search", "args": {"query": "a"}},
-        ),
+        ('Sure! {"tool": "search", "args": {"query": "a"}} then', None),
         ('{"tool": "search", "args": "a"}', None),
         ('{"answer": 3}', None),
         ("[1, 2]", None),
@@ -223,7 +254,7 @@ def test_parse_action(reply: str, expected: dict[str, object] | None) -> None:
 
 
 def test_tool_then_answer(answerer: Answerer, home: Path) -> None:
-    a = agent(answerer, home, tool("go_to_definition", symbol="validate_token"), answer(GOOD))
+    a = agent(answerer, home, tool("go_to_definition", symbol="validate_token"), GOOD_REPLY)
     result = a.ask("What does validate_token check?")
     assert not result.abstained and result.text == GOOD
     assert [c.tool for c in result.tool_calls] == ["go_to_definition"]
@@ -235,20 +266,20 @@ def test_tool_then_answer(answerer: Answerer, home: Path) -> None:
 
 
 def test_only_lines_a_tool_showed_may_be_cited(answerer: Answerer, home: Path) -> None:
-    reply = answer("`getUserById` looks users up [pkg/auth.py:9-11].")  # real, never shown
+    reply = evidence_reply(("`getUserById` looks users up.", ["E2"]))
     a = agent(answerer, home, tool("read_lines", file="pkg/auth.py", start=4, end=6), reply)
     result = a.ask("q")
-    assert result.abstained and result.abstain_reason == "unverifiable"
-    assert result.claims[0].citations[0].status is CitationStatus.OUTSIDE_EVIDENCE
+    assert result.abstained and result.abstain_reason == "evidence_repair_failed"
+    assert result.claims[0].citations == [] and "E2 was not shown" in result.text
 
 
 def test_answer_without_looking_is_withheld(answerer: Answerer, home: Path) -> None:
-    result = agent(answerer, home, answer(GOOD)).ask("q")
+    result = agent(answerer, home, GOOD_REPLY).ask("q")
     assert result.abstained and result.tool_calls == []
 
 
 def test_model_abstention(answerer: Answerer, home: Path) -> None:
-    result = agent(answerer, home, answer("INSUFFICIENT_EVIDENCE")).ask("q")
+    result = agent(answerer, home, evidence_reply()).ask("q")
     assert result.abstain_reason == "model" and result.text == ABSTAIN_MESSAGE
 
 
@@ -258,11 +289,11 @@ def test_tool_budget_is_enforced(answerer: Answerer, home: Path) -> None:
     def endless(prompt: str) -> str:
         return tool("read_lines", file="pkg/auth.py", start=next(calls) % 15 + 1, end=19)
 
-    a = agent(answerer, home, endless, max_tool_calls=3)  # type: ignore[arg-type]
+    a = agent(answerer, home, endless, max_tool_calls=3)
     result = a.ask("q")
     assert len(result.tool_calls) == 3
-    assert result.llm_calls == 3 + 3  # three tools, then three refused attempts
-    assert result.abstained and result.abstain_reason == "no_answer"
+    assert result.llm_calls == 3 + 3 + 1  # tools, refused attempts, answer-only repair
+    assert result.abstained and result.abstain_reason == "evidence_repair_failed"
     assert "No tool calls are left" in a.llm.prompts[3]  # type: ignore[attr-defined]
 
 
@@ -271,7 +302,7 @@ def test_model_can_still_answer_when_the_budget_is_spent(answerer: Answerer, hom
         answerer,
         home,
         tool("go_to_definition", symbol="validate_token"),
-        answer(GOOD),
+        GOOD_REPLY,
         max_tool_calls=1,
     )
     assert not a.ask("q").abstained
@@ -279,19 +310,19 @@ def test_model_can_still_answer_when_the_budget_is_spent(answerer: Answerer, hom
 
 def test_bad_replies_are_explained_then_give_up(answerer: Answerer, home: Path) -> None:
     result = agent(answerer, home, "hmm").ask("q")
-    assert result.llm_calls == 3 and result.abstain_reason == "no_answer"
+    assert result.llm_calls == 3 and result.abstain_reason == "no_evidence"
     recovered = agent(
         answerer,
         home,
         "hmm",
         tool("go_to_definition", symbol="validate_token"),
-        answer(GOOD),
+        GOOD_REPLY,
     ).ask("q")
     assert not recovered.abstained
 
 
 def test_agent_recovers_from_an_empty_reply(answerer: Answerer, home: Path) -> None:
-    a = agent(answerer, home, "", tool("go_to_definition", symbol="validate_token"), answer(GOOD))
+    a = agent(answerer, home, "", tool("go_to_definition", symbol="validate_token"), GOOD_REPLY)
     result = a.ask("q")
     assert not result.abstained and result.llm_calls == 3 and len(result.tool_calls) == 1
 
@@ -304,7 +335,7 @@ def test_repeated_calls_are_not_rerun_and_cannot_loop(answerer: Answerer, home: 
 
 
 def test_failed_tool_call_is_reported_to_the_model(answerer: Answerer, home: Path) -> None:
-    a = agent(answerer, home, tool("explode"), answer("INSUFFICIENT_EVIDENCE"))
+    a = agent(answerer, home, tool("explode"), evidence_reply())
     result = a.ask("q")
     assert not result.tool_calls[0].ok
     assert "unknown tool 'explode'" in a.llm.prompts[1]  # type: ignore[attr-defined]
@@ -313,7 +344,7 @@ def test_failed_tool_call_is_reported_to_the_model(answerer: Answerer, home: Pat
 def test_cached_agent_run_replays_identically(
     answerer: Answerer, home: Path, tmp_path: Path
 ) -> None:
-    inner = Script(tool("go_to_definition", symbol="validate_token"), answer(GOOD))
+    inner = Script(tool("go_to_definition", symbol="validate_token"), GOOD_REPLY)
     with CachedLLM(inner, tmp_path / "llm.sqlite") as llm:
         a = build_agent(answerer, llm, home=home)
         first, second = a.ask("q"), a.ask("q")
@@ -368,7 +399,7 @@ def routed(answerer: Answerer, home: Path, *replies: str):  # type: ignore[no-un
 def test_references_route_uses_graph_call_sites_and_one_call(
     answerer: Answerer, home: Path
 ) -> None:
-    answerer.llm = Script("`validate_token` is called there [pkg/auth.py:19].")
+    answerer.llm = Script(evidence_reply(("`validate_token` is called there.", ["E1"])))
     system = routed(answerer, home, "unused")
     result = system.ask("What calls validate_token?")
     assert result.route == "references" and result.llm_calls == 1 and not result.abstained
@@ -386,7 +417,7 @@ def test_references_route_falls_back_to_retrieval(answerer: Answerer, home: Path
 
 
 def test_flow_goes_to_the_agent_and_explain_to_one_pass(answerer: Answerer, home: Path) -> None:
-    system = routed(answerer, home, answer("INSUFFICIENT_EVIDENCE"))
+    system = routed(answerer, home, evidence_reply())
     flow = system.ask("How does a token eventually get checked?")
     assert flow.route == "flow" and system.agent.llm.prompts  # type: ignore[attr-defined]
     explain = system.ask("What does validate_token do?")
@@ -420,12 +451,12 @@ def eval_config(tmp: Path, repo: Repository, name: str, mode: str) -> Path:
 def reply_for_eval(prompt: str) -> str:
     """Single-pass: never answers. Agent: looks up validate_token, then answers it."""
     if "JSON:" not in prompt:
-        return "INSUFFICIENT_EVIDENCE"
+        return evidence_reply()
     if "Question: Where is validate_token" not in prompt:
-        return answer("INSUFFICIENT_EVIDENCE")
+        return evidence_reply()
     if "4| def validate_token" not in prompt:
         return tool("go_to_definition", symbol="validate_token")
-    return answer(GOOD)
+    return GOOD_REPLY
 
 
 def test_eval_measures_gold_coverage_tools_and_routes(
@@ -472,9 +503,9 @@ def test_cli_ask_shows_the_trace(
 ) -> None:
     def build_llm(spec: str, home_: Path, json_mode: bool = False) -> CachedLLM:
         replies = (
-            (tool("find_references", symbol="validate_token"), answer("INSUFFICIENT_EVIDENCE"))
+            (tool("find_references", symbol="validate_token"), evidence_reply())
             if json_mode
-            else (GOOD,)
+            else (GOOD_REPLY,)
         )
         return CachedLLM(Script(*replies), tmp_path / f"{mode}{json_mode}.sqlite")
 
@@ -499,7 +530,7 @@ def test_cli_eval_router(capsys: pytest.CaptureFixture[str]) -> None:
 def test_context_factory(sample_repo: Repository, home: Path) -> None:
     built = build_answerer(
         sample_repo,
-        Script(GOOD),
+        Script(GOOD_REPLY),
         retriever=("hybrid", {}),
         home=home,
         context=lambda: RetrieverContext(home=home, embedder_factory=FakeEmbedder),

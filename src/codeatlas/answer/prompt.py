@@ -5,10 +5,23 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from codeatlas.agent.router import Route, route_question
 from codeatlas.answer.evidence import ANSWER_CONTRACT
 
-PROMPT_VERSION = "2-evidence-ids"
+PROMPT_VERSION = "5-flow-outcomes"
 INSUFFICIENT = "INSUFFICIENT_EVIDENCE"
+
+FLOW_ANSWER_GUIDANCE = (
+    "\nTrace the relevant implementation in execution order, from the entry point through the "
+    "final effect. Treat a named action in the question as a waypoint. Check the executable "
+    "lines that follow it and include relevant work after that action. For each relevant call "
+    "whose result is assigned, explicitly say which value is returned and which variable gets "
+    "that value before the next step. Include the final state changes and return statements "
+    "of the relevant functions. Apply branch conditions to the question and state which "
+    "alternatives are skipped and why. For a lookup, report the order and what happens "
+    "when nothing matches. Cite the decisive code for each step. When the implementation "
+    "of a step is missing, describe the gap.\n"
+)
 
 _RAG = """You answer a question about one code repository using ONLY the source excerpts below.
 
@@ -21,7 +34,7 @@ Rules:
 
 {evidence}
 
-Question: {question}
+Question: {question}{flow_guidance}
 Answer:"""
 
 _NO_RETRIEVAL = """You answer a question about the code repository {repo} at commit {commit}.
@@ -47,7 +60,10 @@ def format_excerpt(file_path: str, start: int, title: str, lines: Sequence[str])
 
 def rag_prompt(question: str, excerpts: Sequence[str]) -> str:
     return _RAG.format(
-        answer_contract=ANSWER_CONTRACT, evidence="\n\n".join(excerpts), question=question
+        answer_contract=ANSWER_CONTRACT,
+        flow_guidance=FLOW_ANSWER_GUIDANCE if route_question(question).route is Route.FLOW else "",
+        evidence="\n\n".join(excerpts),
+        question=question,
     )
 
 

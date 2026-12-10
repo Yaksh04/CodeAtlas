@@ -16,14 +16,16 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from codeatlas.agent.router import Route, route_question
 from codeatlas.agent.tools import Toolbox
 from codeatlas.answer.answerer import Progress, finish_evidence_answer, invalidate_response
 from codeatlas.answer.evidence import ANSWER_CONTRACT, EvidenceRegistry, json_object
+from codeatlas.answer.prompt import FLOW_ANSWER_GUIDANCE
 from codeatlas.core.models import Answer, Citation, ToolResult
 from codeatlas.llm.base import LLM
 from codeatlas.verify.checker import CitationVerifier
 
-AGENT_PROMPT_VERSION = "2-evidence-ids"
+AGENT_PROMPT_VERSION = "5-flow-outcomes"
 MAX_BAD_REPLIES = 2
 
 _PROMPT = """You investigate one code repository to answer a question. You can only learn about
@@ -44,8 +46,16 @@ Rules for the answer:
 
 Question: {question}
 {history}
-{status}
+{status}{flow_guidance}
 JSON:"""
+
+_FLOW_TOOLS_GUIDANCE = (
+    "Start with go_to_definition if the question names a relevant callable. When you discover "
+    "a call on the requested path, use go_to_definition to inspect the called function's body, "
+    "including inherited methods. If the exact qualified name fails, try the unqualified "
+    "method name. Use read_lines to reach the executable tail of a truncated body. If you "
+    "lack a starting name, search using terms from the question.\n"
+)
 
 
 @dataclass
@@ -115,6 +125,11 @@ class Agent:
 
     def _prompt(self, question: str, steps: list[_Step], remaining: int) -> str:
         history = "".join(f"\nYour action: {s.action}\nResult:\n{s.observation}\n" for s in steps)
+        flow_guidance = ""
+        if route_question(question).route is Route.FLOW:
+            flow_guidance = FLOW_ANSWER_GUIDANCE
+            if remaining > 0:
+                flow_guidance += _FLOW_TOOLS_GUIDANCE
         if remaining > 0:
             status = f"You may make {remaining} more tool calls."
         else:
@@ -122,6 +137,7 @@ class Agent:
         return _PROMPT.format(
             tools=self.toolbox.help,
             answer_contract=ANSWER_CONTRACT,
+            flow_guidance=flow_guidance,
             question=question,
             history=history,
             status=status,

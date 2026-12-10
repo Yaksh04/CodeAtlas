@@ -11,6 +11,7 @@ revealed. Only revealed lines may be cited.
 from __future__ import annotations
 
 import time
+from collections import defaultdict, deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -18,9 +19,11 @@ from typing import Any
 from codeatlas.core.models import (
     Chunk,
     Citation,
+    Confidence,
     EdgeType,
     GraphEdge,
     GraphNode,
+    NodeKind,
     Query,
     Repository,
     ToolResult,
@@ -108,9 +111,16 @@ class Toolbox:
         self.source = source
         self._nodes = {n.id: n for n in nodes}
         self._calls_to: dict[str, list[GraphEdge]] = {}
+        self._bases_of: dict[str, list[str]] = defaultdict(list)
         for edge in edges:
             if edge.type is EdgeType.CALLS and edge.dst is not None:
                 self._calls_to.setdefault(edge.dst, []).append(edge)
+            if (
+                edge.type is EdgeType.INHERITS
+                and edge.confidence is Confidence.RESOLVED
+                and edge.dst is not None
+            ):
+                self._bases_of[edge.src].append(edge.dst)
         self._paths: list[str] | None = None
         self._tools: dict[str, tuple[Callable[..., tuple[str, list[Citation], bool]], set[str]]] = {
             "search": (self._search, {"query"}),
@@ -174,7 +184,39 @@ class Toolbox:
         )
         return body, span
 
-    def _find(self, symbol: str) -> list[GraphNode]:
+    def _inherited_definitions(self, symbol: str) -> list[GraphNode]:
+        """Find candidates through known bases, without guessing a runtime MRO."""
+        owner, _, member = symbol.rpartition(".")
+        if not owner:
+            return []
+        classes = [
+            n
+            for n in self._nodes.values()
+            if n.kind is NodeKind.CLASS
+            and (n.qualified_name == owner or n.qualified_name.endswith(f".{owner}"))
+        ]
+        if not classes:
+            return []
+        definitions: dict[str, list[GraphNode]] = defaultdict(list)
+        for node in self._nodes.values():
+            if node.qualified_name.endswith(f".{member}"):
+                definitions[node.qualified_name].append(node)
+        queue = deque(base for cls in classes for base in self._bases_of.get(cls.id, ()))
+        seen = {cls.id for cls in classes}
+        found: list[GraphNode] = []
+        while queue:
+            base = queue.popleft()
+            if base in seen:
+                continue
+            seen.add(base)
+            candidates = definitions.get(f"{self._nodes[base].qualified_name}.{member}")
+            if candidates:
+                found.extend(candidates)
+            else:
+                queue.extend(self._bases_of.get(base, ()))
+        return found
+
+    def _find(self, symbol: str, *, inherited: bool = False) -> list[GraphNode]:
         symbol = symbol.strip().removesuffix("()")
         suffix = f".{symbol}"
         found = [
@@ -182,6 +224,8 @@ class Toolbox:
             for n in self._nodes.values()
             if n.qualified_name == symbol or n.qualified_name.endswith(suffix)
         ]
+        if not found and inherited:
+            found = self._inherited_definitions(symbol)
         # library code before tests, shorter names first, then position for a stable order
         found.sort(key=lambda n: (n.is_test, len(n.qualified_name), n.file_path, n.start_line))
         if not found:
@@ -231,7 +275,7 @@ class Toolbox:
         return "\n\n".join(blocks) or "no results", spans, truncated
 
     def _definition(self, args: Mapping[str, Any]) -> tuple[str, list[Citation], bool]:
-        found = self._find(_text(args, "symbol"))
+        found = self._find(_text(args, "symbol"), inherited=True)
         blocks, spans = [], []
         truncated = len(found) > DEFINITIONS
         for node in found[:DEFINITIONS]:
